@@ -13,7 +13,7 @@ import (
 func TestNewSnapshot(t *testing.T) {
 	paths := []string{"/home/foobar"}
 
-	_, err := data.NewSnapshot(paths, nil, "foo", time.Now())
+	_, err := data.NewSnapshot(paths, "", nil, "foo", time.Now())
 	rtest.OK(t, err)
 }
 
@@ -36,7 +36,7 @@ func TestTagList(t *testing.T) {
 		{[]string{"foo"}, []string{"", "foo"}, false},
 		{[]string{"foo"}, []string{"foo", ""}, false},
 	} {
-		sn, err := data.NewSnapshot(paths, test.snapshotTags, "foo", time.Now())
+		sn, err := data.NewSnapshot(paths, "", test.snapshotTags, "foo", time.Now())
 		rtest.OK(t, err)
 
 		rtest.Assert(t, sn.HasTags(test.filterTags) == test.match,
