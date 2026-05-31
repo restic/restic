@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/restic/restic/internal/data"
 	"github.com/restic/restic/internal/errors"
@@ -126,7 +127,9 @@ type ForgetOptions struct {
 	UnsafeAllowRemoveAll bool
 
 	data.SnapshotFilter
-	Compact bool
+	Compact          bool
+	ShowRemovedFiles bool
+	SearchFiles      bool
 
 	// Grouping
 	GroupBy data.SnapshotGroupByOptions
@@ -149,6 +152,8 @@ func (opts *ForgetOptions) AddFlags(f *pflag.FlagSet) {
 	f.VarP(&opts.WithinYearly, "keep-within-yearly", "", "keep yearly snapshots that are newer than `duration` (eg. 1y5m7d2h) relative to the latest snapshot")
 	f.Var(&opts.KeepTags, "keep-tag", "keep snapshots with this `taglist` (can be specified multiple times)")
 	f.BoolVar(&opts.UnsafeAllowRemoveAll, "unsafe-allow-remove-all", false, "allow deleting all snapshots of a snapshot group")
+	f.BoolVar(&opts.ShowRemovedFiles, "show-removed-files", false, "show files which would be removed")
+	f.BoolVar(&opts.SearchFiles, "search-files", false, "search for identically named files and exclude")
 
 	f.StringArrayVar(&opts.Hosts, "hostname", nil, "only consider snapshots with the given `hostname` (can be specified multiple times)")
 	err := f.MarkDeprecated("hostname", "use --host")
@@ -169,6 +174,14 @@ func (opts *ForgetOptions) AddFlags(f *pflag.FlagSet) {
 }
 
 func verifyForgetOptions(opts *ForgetOptions) error {
+	if opts.ShowRemovedFiles && !opts.DryRun {
+		return errors.Fatal("option --show-removed-files needs option --dry-run")
+
+	}
+	if opts.SearchFiles && !opts.ShowRemovedFiles {
+		return errors.Fatal("option --search-files needs option --show-removed-files")
+	}
+
 	if opts.Last < -1 || opts.Hourly < -1 || opts.Daily < -1 || opts.Weekly < -1 ||
 		opts.Monthly < -1 || opts.Yearly < -1 {
 		return errors.Fatal("negative values other than -1 are not allowed for --keep-*")
@@ -206,16 +219,25 @@ func runForget(ctx context.Context, opts ForgetOptions, pruneOptions PruneOption
 	}
 	defer unlock()
 
+	snapshotLister, err := restic.MemorizeList(ctx, repo, restic.SnapshotFile)
+	if err != nil {
+		return err
+	}
+
 	var snapshots data.Snapshots
 	removeSnIDs := restic.NewIDSet()
 
-	err = opts.SnapshotFilter.FindAll(ctx, repo, repo, args, func(_ string, sn *data.Snapshot, err error) error {
+	//for sn := range FindFilteredSnapshots(ctx, snapshotLister, repo, &opts.SnapshotFilter, args, printer) {
+	err = opts.SnapshotFilter.FindAll(ctx, snapshotLister, repo, args, func(_ string, sn *data.Snapshot, err error) error {
 		if err != nil {
 			return err
 		}
 		snapshots = append(snapshots, sn)
 		return nil
 	})
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if err != nil {
 		return err
 	}
@@ -319,6 +341,11 @@ func runForget(ctx context.Context, opts ForgetOptions, pruneOptions PruneOption
 
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if opts.ShowRemovedFiles {
+		if err := showRemovedFiles(ctx, repo, removeSnIDs, opts, gopts, snapshotLister, printer); err != nil {
+			return err
+		}
 	}
 
 	// these are the snapshots that failed to be removed
@@ -487,7 +514,7 @@ func makeShowRemoved(searchFiles bool) *ShowRemoved {
 // in use and removes them from 'uniqueBlobs'
 // at the same time, the tree hierarchy is collected for the 'allOtherTrees'
 func (sr *ShowRemoved) removeStillUsedBlobs(ctx context.Context, repo restic.Repository,
-	uniqueBlobs restic.AssociatedBlobSet, printer progress.Printer,
+	uniqueBlobs restic.AssociatedBlobSet, printer restic.Printer,
 ) error {
 	var lock sync.Mutex
 	printer.P("find used blobs in all other snapshots ...")
@@ -538,7 +565,7 @@ func (sr *ShowRemoved) removeStillUsedBlobs(ctx context.Context, repo restic.Rep
 // processOtherPathnames is activated when option --search-files is called for
 // search through all the trees attached to 'sr.allOtherTrees'
 func (sr *ShowRemoved) processOtherPathnames(ctx context.Context, repo restic.Repository,
-	filesToDelete map[string]map[*data.Snapshot]*data.Node, printer progress.Printer,
+	filesToDelete map[string]map[*data.Snapshot]*data.Node, printer restic.Printer,
 ) error {
 	// build tree topology for all other snapshots
 	otherDirectoryTimes := makeDirectoryTree(sr.allOtherTrees, sr.otherParentToChild)
@@ -586,7 +613,7 @@ func (sr *ShowRemoved) processOtherPathnames(ctx context.Context, repo restic.Re
 // it generates the delete file list from the blobs in 'uniqueBlobs'
 func walkParallel(ctx context.Context, repo restic.Repository, selectedSnapshots []*data.Snapshot,
 	uniqueBlobs restic.AssociatedBlobSet, filesToDelete map[string]map[*data.Snapshot]*data.Node,
-	printer progress.Printer,
+	printer restic.Printer,
 ) error {
 
 	var lock sync.Mutex
@@ -659,7 +686,7 @@ func walkParallel(ctx context.Context, repo restic.Repository, selectedSnapshots
 // the tree IDs related to these blobs are collected for naming and finding the
 // oldest snapshot
 func (sr *ShowRemoved) createDeletedFilenames(ctx context.Context, repo restic.Repository,
-	uniqueBlobs restic.AssociatedBlobSet, gopts global.Options, printer progress.Printer,
+	uniqueBlobs restic.AssociatedBlobSet, gopts global.Options, printer restic.Printer,
 ) error {
 
 	printer.P("build file list to be deleted ...")
@@ -723,28 +750,36 @@ func (sr *ShowRemoved) generateJSONData(filesToDelete map[string]map[*data.Snaps
 // when forget --prune is run for 'removeSnIDs'
 // this function is the main driver
 func showRemovedFiles(ctx context.Context, repo restic.Repository, removeSnIDs restic.IDSet,
-	opts ForgetOptions, gopts global.Options, snapshotLister restic.Lister, printer progress.Printer,
+	opts ForgetOptions, gopts global.Options, snapshotLister restic.Lister, printer restic.Printer,
 ) error {
 	if err := repo.LoadIndex(ctx, printer); err != nil {
 		return err
 	}
 
 	sr := makeShowRemoved(opts.SearchFiles)
-	for sn := range FindFilteredSnapshots(ctx, snapshotLister, repo, &data.SnapshotFilter{}, nil, printer) {
+	//for sn := range FindFilteredSnapshots(ctx, snapshotLister, repo, &data.SnapshotFilter{}, nil, printer) {
+	err := opts.SnapshotFilter.FindAll(ctx, snapshotLister, repo, nil, func(_ string, sn *data.Snapshot, err error) error {
+		if err != nil {
+			return err
+		}
 		if removeSnIDs.Has(*sn.ID()) {
 			sr.selectedTrees = append(sr.selectedTrees, *sn.Tree)
 			sr.selectedSnapshots = append(sr.selectedSnapshots, sn)
 		} else {
 			sr.allOtherTrees = append(sr.allOtherTrees, *sn.Tree)
 		}
-	}
+		return nil
+	})
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if err != nil {
+		return err
 	}
 
 	printer.P("find used blobs for selected snapshots ...")
 	uniqueBlobs := repo.NewAssociatedBlobSet()
-	if err := data.FindUsedBlobs(ctx, repo, sr.selectedTrees, uniqueBlobs, nil); err != nil {
+	if err := data.FindUsedBlobs(ctx, repo, sr.selectedTrees, uniqueBlobs, restic.NoopCounter); err != nil {
 		return err
 	}
 
