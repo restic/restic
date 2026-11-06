@@ -17,6 +17,8 @@ directly relating to the development of the software itself.
 
 Thanks for understanding, and for contributing to the project!
 
+AI tools usage **must** adhere to the guidelines in the [AI Policy](AI_POLICY.md).
+
 -->
 
 
@@ -34,6 +36,10 @@ What should restic do differently? Which functionality do you think we should ad
 
 <!--
 Please describe the feature you'd like us to add here.
+-->
+
+<!--
+AI Usage: name AI tools used (name and purpose), if any.
 -->
 
 
