@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"path"
 	"reflect"
 
@@ -65,10 +66,14 @@ Exit status is 12 if the password is incorrect.
 // DiffOptions collects all options for the diff command.
 type DiffOptions struct {
 	ShowMetadata bool
+	setASlice    []string
+	setBSlice    []string
 }
 
 func (opts *DiffOptions) AddFlags(f *pflag.FlagSet) {
 	f.BoolVar(&opts.ShowMetadata, "metadata", false, "print changes in metadata")
+	f.StringSliceVarP(&opts.setASlice, "set-a-snapshot", "A", []string{}, "use for snapshot set A comparison")
+	f.StringSliceVarP(&opts.setBSlice, "set-b-snapshot", "B", []string{}, "use for snapshot set B comparison")
 }
 
 func loadSnapshot(ctx context.Context, be restic.Lister, repo restic.LoaderUnpacked, desc string) (*data.Snapshot, string, error) {
@@ -358,7 +363,350 @@ func (c *Comparer) diffTree(ctx context.Context, stats *DiffStatsContainer, pref
 	return ctx.Err()
 }
 
+type percentages struct {
+	CommonPercent     float64 `json:"shared"`
+	ExclusiveAPercent float64 `json:"exclusive_a"`
+	ExclusiveBPercent float64 `json:"exclusive_b"`
+	UniqueAPercent    float64 `json:"unique_a"`
+	UniqueBPercent    float64 `json:"unique_b"`
+}
+
+type setInfo struct {
+	TreeCount          int    `json:"tree_count"`
+	TreeSizeCompressed uint64 `json:"tree_compressed_size"`
+	DataCount          int    `json:"data_count"`
+	DataSizeCompressed uint64 `json:"data_compressed_size"`
+	AllCount           int    `json:"count"`
+	AllSize            uint64 `json:"compressed_size"`
+}
+
+type outputJSON struct {
+	ASnapshots  []restic.ID `json:"a_snapshots"`
+	BSnapshots  []restic.ID `json:"b_snapshots"`
+	ASet        setInfo     `json:"a_set"`
+	BSet        setInfo     `json:"b_set"`
+	Common      setInfo     `json:"common"`
+	AUnionB     setInfo     `json:"a_union_b"`
+	AOnly       setInfo     `json:"a_only"`
+	BOnly       setInfo     `json:"b_only"`
+	Percentages percentages `json:"percentages"`
+}
+
+// calcStats sums up the data for one set element
+func calcStats(set restic.AssociatedBlobSet, repo restic.Repository, r *setInfo,
+) error {
+	for blobHandle := range set.Keys() {
+		pbs := repo.LookupBlob(blobHandle)
+		if len(pbs) == 0 {
+			return errors.Fatalf("blob %v not found", blobHandle)
+		}
+		switch blobHandle.Type {
+		case restic.TreeBlob:
+			r.TreeCount++
+			r.TreeSizeCompressed += uint64(pbs[0].CiphertextLength())
+		case restic.DataBlob:
+			r.DataCount++
+			r.DataSizeCompressed += uint64(pbs[0].CiphertextLength())
+		default:
+			return errors.Fatalf("blob type %v is unknown", blobHandle.Type)
+		}
+	}
+	r.AllCount = r.TreeCount + r.DataCount
+	r.AllSize = r.TreeSizeCompressed + r.DataSizeCompressed
+
+	return nil
+}
+
+func calculateIntersectionAndUnion(
+	repo restic.Repository,
+	ASet, BSet restic.AssociatedBlobSet,
+	summary *outputJSON,
+) error {
+	r := &summary.Common
+	var small, large restic.AssociatedBlobSet
+
+	small = ASet
+	large = BSet
+	if ASet.Len() > BSet.Len() {
+		small, large = large, small
+	}
+
+	// calculate A ∩ B
+	for blobHandle := range small.Keys() {
+		if large.Has(blobHandle) {
+			pbs := repo.LookupBlob(blobHandle)
+			if len(pbs) == 0 {
+				return errors.Fatalf("blob %v not found", blobHandle)
+			}
+			switch blobHandle.Type {
+			case restic.TreeBlob:
+				r.TreeCount++
+				r.TreeSizeCompressed += uint64(pbs[0].CiphertextLength())
+			case restic.DataBlob:
+				r.DataCount++
+				r.DataSizeCompressed += uint64(pbs[0].CiphertextLength())
+			default:
+				return errors.Fatalf("blob type %v is unknown", blobHandle.Type)
+			}
+		}
+	}
+	r.AllCount = r.TreeCount + r.DataCount
+	r.AllSize = r.TreeSizeCompressed + r.DataSizeCompressed
+
+	// calculate A ∪ B
+	large = ASet
+	small = BSet
+	summary.AUnionB = summary.ASet
+	// take over the summary of the larger set, so we have only to deal with the  smaller set
+	if ASet.Len() < BSet.Len() {
+		large, small = small, large
+		summary.AUnionB = summary.BSet
+	}
+
+	r = &summary.AUnionB
+	// calculate A ∪ B
+	for blobHandle := range small.Keys() {
+		// don't count twice
+		if large.Has(blobHandle) {
+			continue
+		}
+
+		pbs := repo.LookupBlob(blobHandle)
+		if len(pbs) == 0 {
+			return errors.Fatalf("blob %v not found", blobHandle)
+		}
+		switch blobHandle.Type {
+		case restic.TreeBlob:
+			r.TreeCount++
+			r.TreeSizeCompressed += uint64(pbs[0].CiphertextLength())
+		case restic.DataBlob:
+			r.DataCount++
+			r.DataSizeCompressed += uint64(pbs[0].CiphertextLength())
+		default:
+			return errors.Fatalf("blob type %v is unknown", blobHandle.Type)
+		}
+	}
+	r.AllCount = r.TreeCount + r.DataCount
+	r.AllSize = r.TreeSizeCompressed + r.DataSizeCompressed
+
+	return nil
+}
+
+func calculateExclusive(
+	repo restic.Repository,
+	ASet, BSet restic.AssociatedBlobSet,
+	set *setInfo,
+) error {
+	// calculate A ∖ B
+	for blobHandle := range ASet.Keys() {
+		if BSet.Has(blobHandle) {
+			continue
+		}
+
+		pbs := repo.LookupBlob(blobHandle)
+		if len(pbs) == 0 {
+			return errors.Fatalf("blob %v not found", blobHandle)
+		}
+		switch blobHandle.Type {
+		case restic.TreeBlob:
+			set.TreeCount++
+			set.TreeSizeCompressed += uint64(pbs[0].CiphertextLength())
+		case restic.DataBlob:
+			set.DataCount++
+			set.DataSizeCompressed += uint64(pbs[0].CiphertextLength())
+		default:
+			return errors.Fatalf("blob type %v is unknown", blobHandle.Type)
+		}
+	}
+	set.AllCount = set.TreeCount + set.DataCount
+	set.AllSize = set.TreeSizeCompressed + set.DataSizeCompressed
+
+	return nil
+}
+
+// calculateSummary fills the struct "summary" with values from the 6 "setInfo" elements
+// only ASet and BSet are materialized, the rest of the sets are calculated
+// by iterating over ASet/BSet and checking the other set for exclusion or inclusion
+func calculateSummary(
+	repo restic.Repository,
+	ASnapshots, BSnapshots restic.IDs,
+	ASet, BSet restic.AssociatedBlobSet,
+) (summary outputJSON, err error) {
+
+	summary = outputJSON{ASnapshots: ASnapshots, BSnapshots: BSnapshots}
+	err = calcStats(ASet, repo, &summary.ASet)
+	if err != nil {
+		return summary, err
+	}
+	err = calcStats(BSet, repo, &summary.BSet)
+	if err != nil {
+		return summary, err
+	}
+
+	// A ∩ B. A ∪ B.
+	err = calculateIntersectionAndUnion(repo, ASet, BSet, &summary)
+	if err != nil {
+		return summary, err
+	}
+
+	// A ∖ B. B ∖ A.
+	err = calculateExclusive(repo, ASet, BSet, &summary.AOnly)
+	if err != nil {
+		return summary, err
+	}
+	err = calculateExclusive(repo, BSet, ASet, &summary.BOnly)
+	if err != nil {
+		return summary, err
+	}
+
+	// calculate percentages
+	r := &summary.Percentages
+	r.CommonPercent = math.Round(1000.0*float64(summary.Common.AllSize)/float64(summary.AUnionB.AllSize)) / 10.0
+	r.ExclusiveAPercent = math.Round(1000.0*float64(summary.AOnly.AllSize)/float64(summary.AUnionB.AllSize)) / 10.0
+	r.ExclusiveBPercent = math.Round(1000.0*float64(summary.BOnly.AllSize)/float64(summary.AUnionB.AllSize)) / 10.0
+	r.UniqueAPercent = math.Round(1000.0*float64(summary.AOnly.AllSize)/float64(summary.ASet.AllSize)) / 10.0
+	r.UniqueBPercent = math.Round(1000.0*float64(summary.BOnly.AllSize)/float64(summary.BSet.AllSize)) / 10.0
+
+	return summary, nil
+}
+
+// printSetResult - text mode output for one set
+func printSetResult(header string, set setInfo, printer restic.Printer) {
+	printer.P("%-6s %-4s  %7d   %12s", header, "tree",
+		set.TreeCount, ui.FormatBytes(set.TreeSizeCompressed))
+	printer.P("%-6s %-4s  %7d   %12s", header, "data",
+		set.DataCount, ui.FormatBytes(set.DataSizeCompressed))
+	printer.P("%-6s %-4s  %7d   %12s\n\n", header, "all",
+		set.AllCount, ui.FormatBytes(set.AllSize))
+}
+
+func printStats(summary outputJSON, printer restic.Printer) {
+	printer.P("%-6s %-4s  %7s   %12s", "set", "type", "count", "on disk")
+	printSetResult("A", summary.ASet, printer)
+	printSetResult("B", summary.BSet, printer)
+	printSetResult("A ∩ B", summary.Common, printer)
+	printSetResult("A ∪ B", summary.AUnionB, printer)
+	printSetResult("A ∖ B", summary.AOnly, printer)
+	printSetResult("B ∖ A", summary.BOnly, printer)
+
+	// calculate percentages
+	r := summary.Percentages
+	printer.P("size(A ∩ B) / size(A ∪ B) %4.1f%% - how much is shared", r.CommonPercent)
+	printer.P("size(A ∖ B) / size(A ∪ B) %4.1f%% - how much is exclusive to A", r.ExclusiveAPercent)
+	printer.P("size(B ∖ A) / size(A ∪ B) %4.1f%% - how much is exclusive to B", r.ExclusiveBPercent)
+	printer.P("size(A ∖ B) / size(A)     %4.1f%% - %% of A is unique to it", r.UniqueAPercent)
+	printer.P("size(B ∖ A) / size(B)     %4.1f%% - %% of B is unique to it", r.UniqueBPercent)
+}
+
+func runSetDifferences(ctx context.Context, opts DiffOptions, gopts global.Options, term ui.Terminal) error {
+	printer := progress.NewTerminalPrinter(gopts.JSON, gopts.Verbosity, term)
+
+	ctx, repo, unlock, err := openWithReadLock(ctx, gopts, gopts.NoLock, printer)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	// cache snapshots listing
+	be, err := restic.MemorizeList(ctx, repo, restic.SnapshotFile)
+	if err != nil {
+		return err
+	}
+
+	// load master index
+	if err = repo.LoadIndex(ctx, printer); err != nil {
+		return err
+	}
+
+	emptyFilter := &data.SnapshotFilter{}
+	ASet := restic.NewIDSet()
+
+	ATrees := restic.IDs{}
+	BTrees := restic.IDs{}
+	ASnapshots := restic.IDs{}
+	BSnapshots := restic.IDs{}
+
+	// run through opts.setASlice, gather tree roots
+	err = emptyFilter.FindAll(ctx, be, repo, opts.setASlice, func(_ string, sn *data.Snapshot, err error) error {
+		if err != nil {
+			return err
+		}
+
+		ATrees = append(ATrees, *sn.Tree)
+		ASet.Insert(*sn.ID())
+		ASnapshots = append(ASnapshots, *sn.ID())
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+
+	if len(opts.setBSlice) > 0 {
+		err = emptyFilter.FindAll(ctx, be, repo, opts.setBSlice, func(_ string, sn *data.Snapshot, err error) error {
+			if err != nil {
+				return err
+			}
+
+			BTrees = append(BTrees, *sn.Tree)
+			BSnapshots = append(BSnapshots, *sn.ID())
+			return nil
+		})
+	} else {
+		err = data.ForAllSnapshots(ctx, be, repo, ASet, func(_ restic.ID, sn *data.Snapshot, err error) error {
+			if err != nil {
+				return err
+			}
+
+			BTrees = append(BTrees, *sn.Tree)
+			BSnapshots = append(BSnapshots, *sn.ID())
+			return nil
+		})
+	}
+	if err != nil {
+		return err
+	}
+
+	// gather used blobs for sets "A" and "B"
+	// 'blobsASet' and 'blobsBSet' need to me materialized, since membership tests
+	// are executed
+	blobsASet := repo.NewAssociatedBlobSet()
+	bar := printer.NewCounter("snapshots A")
+	bar.SetMax(uint64(len(ATrees)))
+	defer bar.Done()
+	if err = data.FindUsedBlobs(ctx, repo, ATrees, blobsASet, bar); err != nil {
+		return err
+	}
+	bar.Done()
+
+	blobsBSet := repo.NewAssociatedBlobSet()
+	bar = printer.NewCounter("snapshots B")
+	bar.SetMax(uint64(len(BTrees)))
+	defer bar.Done()
+	if err = data.FindUsedBlobs(ctx, repo, BTrees, blobsBSet, bar); err != nil {
+		return err
+	}
+	bar.Done()
+
+	summary, err := calculateSummary(repo, ASnapshots, BSnapshots, blobsASet, blobsBSet)
+	if err != nil {
+		return err
+	}
+
+	if gopts.JSON {
+		return json.NewEncoder(gopts.Term.OutputWriter()).Encode(summary)
+	}
+
+	printStats(summary, printer)
+	return nil
+}
+
 func runDiff(ctx context.Context, opts DiffOptions, gopts global.Options, args []string, term ui.Terminal) error {
+	if len(opts.setASlice) == 0 && len(opts.setBSlice) > 0 {
+		return errors.Fatalf("set-b-snapshots cannot be used unless set-a-snapshots is used")
+	} else if len(opts.setASlice) > 0 {
+		return runSetDifferences(ctx, opts, gopts, term)
+	}
+
 	if len(args) != 2 {
 		return errors.Fatalf("specify two snapshot IDs")
 	}
