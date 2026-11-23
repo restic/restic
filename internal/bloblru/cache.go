@@ -45,8 +45,7 @@ func New(size int) *Cache {
 }
 
 // add adds key id with value blob to c.
-// It may return an evicted buffer for reuse.
-func (c *Cache) add(id restic.ID, blob []byte) (old []byte) {
+func (c *Cache) add(id restic.ID, blob []byte) {
 	debug.Log("bloblru.Cache: add %v", id)
 
 	size := cap(blob) + overhead
@@ -64,17 +63,11 @@ func (c *Cache) add(id restic.ID, blob []byte) (old []byte) {
 	// This loop takes at most min(maxEntries, maxchunksize/overhead)
 	// iterations.
 	for size > c.free {
-		_, b, _ := c.c.RemoveOldest()
-		if cap(b) > cap(old) {
-			// We can only return one buffer, so pick the largest.
-			old = b
-		}
+		c.c.RemoveOldest()
 	}
 
 	c.c.Add(id, blob)
 	c.free -= size
-
-	return old
 }
 
 func (c *Cache) get(id restic.ID) ([]byte, bool) {
