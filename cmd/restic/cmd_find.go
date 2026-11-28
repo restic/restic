@@ -116,7 +116,7 @@ type statefulOutput struct {
 		P(string, ...any)
 		E(string, ...any)
 	}
-	stdout io.Writer
+	escaped io.Writer
 }
 
 func (s *statefulOutput) PrintPatternJSON(path string, node *data.Node) {
@@ -145,21 +145,21 @@ func (s *statefulOutput) PrintPatternJSON(path string, node *data.Node) {
 		return
 	}
 	if !s.inuse {
-		_, _ = s.stdout.Write([]byte("["))
+		_, _ = s.escaped.Write([]byte("["))
 		s.inuse = true
 	}
 	if s.newsn != s.oldsn {
 		if s.oldsn != nil {
-			_, _ = fmt.Fprintf(s.stdout, "],\"hits\":%d,\"snapshot\":%q},", s.hits, s.oldsn.ID())
+			_, _ = fmt.Fprintf(s.escaped, "],\"hits\":%d,\"snapshot\":%q},", s.hits, s.oldsn.ID())
 		}
-		_, _ = s.stdout.Write([]byte(`{"matches":[`))
+		_, _ = s.escaped.Write([]byte(`{"matches":[`))
 		s.oldsn = s.newsn
 		s.hits = 0
 	}
 	if s.hits > 0 {
-		_, _ = s.stdout.Write([]byte(","))
+		_, _ = s.escaped.Write([]byte(","))
 	}
-	_, _ = io.WriteString(s.stdout, ui.EscapeControls(string(b)))
+	_, _ = s.escaped.Write(b)
 	s.hits++
 }
 
@@ -204,13 +204,13 @@ func (s *statefulOutput) PrintObjectJSON(kind, id, nodepath, treeID string, sn *
 		return
 	}
 	if !s.inuse {
-		_, _ = s.stdout.Write([]byte("["))
+		_, _ = s.escaped.Write([]byte("["))
 		s.inuse = true
 	}
 	if s.hits > 0 {
-		_, _ = s.stdout.Write([]byte(","))
+		_, _ = s.escaped.Write([]byte(","))
 	}
-	_, _ = io.WriteString(s.stdout, ui.EscapeControls(string(b)))
+	_, _ = s.escaped.Write(b)
 	s.hits++
 }
 
@@ -237,12 +237,12 @@ func (s *statefulOutput) Finish() {
 	if s.JSON {
 		// do some finishing up
 		if s.oldsn != nil {
-			_, _ = fmt.Fprintf(s.stdout, "],\"hits\":%d,\"snapshot\":%q}", s.hits, s.oldsn.ID())
+			_, _ = fmt.Fprintf(s.escaped, "],\"hits\":%d,\"snapshot\":%q}", s.hits, s.oldsn.ID())
 		}
 		if s.inuse {
-			_, _ = s.stdout.Write([]byte("]\n"))
+			_, _ = s.escaped.Write([]byte("]\n"))
 		} else {
-			_, _ = s.stdout.Write([]byte("[]\n"))
+			_, _ = s.escaped.Write([]byte("[]\n"))
 		}
 		return
 	}
@@ -626,7 +626,7 @@ func runFind(ctx context.Context, opts FindOptions, gopts global.Options, args [
 	f := &Finder{
 		repo:    repo,
 		pat:     pat,
-		out:     statefulOutput{ListLong: opts.ListLong, HumanReadable: opts.HumanReadable, JSON: gopts.JSON, printer: printer, stdout: term.OutputRaw()},
+		out:     statefulOutput{ListLong: opts.ListLong, HumanReadable: opts.HumanReadable, JSON: gopts.JSON, printer: printer, escaped: ui.EscapeWriter(term.OutputRaw())},
 		printer: printer,
 	}
 
