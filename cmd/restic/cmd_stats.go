@@ -10,6 +10,7 @@ import (
 
 	"github.com/restic/chunker"
 	"github.com/restic/restic/internal/data"
+	"github.com/restic/restic/internal/data/walker"
 	"github.com/restic/restic/internal/global"
 	"github.com/restic/restic/internal/repository"
 	"github.com/restic/restic/internal/restic"
@@ -17,7 +18,6 @@ import (
 	"github.com/restic/restic/internal/ui/progress"
 	statsui "github.com/restic/restic/internal/ui/stats"
 	"github.com/restic/restic/internal/ui/table"
-	"github.com/restic/restic/internal/walker"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
