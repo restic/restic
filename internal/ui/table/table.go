@@ -2,6 +2,7 @@ package table
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"strings"
 	"text/template"
@@ -23,8 +24,23 @@ type Table struct {
 	PrintFooter    func(io.Writer, string) error
 }
 
+// quoteField quotes the value a template passes in: a string or a string slice.
+func quoteField(v any) (any, error) {
+	switch x := v.(type) {
+	case string:
+		return ui.Quote(x), nil
+	case []string:
+		return ui.QuoteSlice(x), nil
+	default:
+		return nil, fmt.Errorf("quote: unsupported type %T", v)
+	}
+}
+
 var funcmap = template.FuncMap{
 	"join": strings.Join,
+	// quote is applied by the template to the fields it names.
+	// Do not walk the row value to find strings.
+	"quote": quoteField,
 }
 
 // New initializes a new Table

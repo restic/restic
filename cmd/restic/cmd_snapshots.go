@@ -241,20 +241,20 @@ func printSnapshotsTable(stdout io.Writer, list data.Snapshots, reasons []data.K
 	if compact {
 		tab.AddColumn("ID", "{{ .ID }}")
 		tab.AddColumn("Time", "{{ .Timestamp }}")
-		tab.AddColumn("Host", "{{ .Hostname }}")
-		tab.AddColumn("Tags  ", `{{ join .Tags "\n" }}`)
+		tab.AddColumn("Host", "{{ quote .Hostname }}")
+		tab.AddColumn("Tags  ", `{{ join (quote .Tags) "\n" }}`)
 		if hasSize {
 			tab.AddColumn("Size", `{{ .Size }}`)
 		}
 	} else {
 		tab.AddColumn("ID", "{{ .ID }}")
 		tab.AddColumn("Time", "{{ .Timestamp }}")
-		tab.AddColumn("Host      ", "{{ .Hostname }}")
-		tab.AddColumn("Tags      ", `{{ join .Tags "," }}`)
+		tab.AddColumn("Host      ", "{{ quote .Hostname }}")
+		tab.AddColumn("Tags      ", `{{ join (quote .Tags) "," }}`)
 		if len(reasons) > 0 {
-			tab.AddColumn("Reasons", `{{ join .Reasons "\n" }}`)
+			tab.AddColumn("Reasons", `{{ join (quote .Reasons) "\n" }}`)
 		}
-		tab.AddColumn("Paths", `{{ join .Paths "\n" }}`)
+		tab.AddColumn("Paths", `{{ join (quote .Paths) "\n" }}`)
 		if hasSize {
 			tab.AddColumn("Size", `{{ .Size }}`)
 		}
@@ -275,9 +275,9 @@ func printSnapshotsTable(stdout io.Writer, list data.Snapshots, reasons []data.K
 		data := snapshot{
 			ID:        sn.ID().Str(),
 			Timestamp: sn.Time.Local().Format(global.TimeFormat),
-			Hostname:  ui.Quote(sn.Hostname),
-			Tags:      ui.QuoteSlice(sn.Tags),
-			Paths:     ui.QuoteSlice(sn.Paths),
+			Hostname:  sn.Hostname,
+			Tags:      sn.Tags,
+			Paths:     sn.Paths,
 		}
 
 		if len(reasons) > 0 {
