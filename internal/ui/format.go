@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/bits"
 	"strconv"
 	"strings"
@@ -188,6 +189,33 @@ func EscapeControls(s string) string {
 		i += size
 	}
 	return b.String()
+}
+
+// EscapeWriter escapes terminal control characters in each Write and directly
+// forwards the result. Each Write must be a complete UTF-8 chunk. A trailing
+// partial rune is escaped as an invalid byte and is not held for a later Write.
+func EscapeWriter(w io.Writer) io.Writer {
+	return escapeWriter{w: w}
+}
+
+type escapeWriter struct {
+	w io.Writer
+}
+
+func (e escapeWriter) Write(p []byte) (int, error) {
+	escaped := EscapeControls(string(p))
+	if escaped == string(p) {
+		return e.w.Write(p)
+	}
+
+	n, err := e.w.Write([]byte(escaped))
+	if n == len(escaped) {
+		return len(p), err
+	}
+	if err == nil {
+		err = io.ErrShortWrite
+	}
+	return 0, err
 }
 
 func hasTerminalControl(s string) bool {
