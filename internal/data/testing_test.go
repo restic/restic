@@ -46,6 +46,7 @@ func TestCreateSnapshot(t *testing.T) {
 		t.Fatalf("snapshot has zero tree ID")
 	}
 
+	repository.TestCheckRepo(t, repo)
 	checker.TestCheckRepo(t, repo)
 }
 

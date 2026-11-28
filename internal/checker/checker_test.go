@@ -38,7 +38,7 @@ func collectErrors(ctx context.Context, f func(context.Context, chan<- error)) (
 	return errs
 }
 
-func checkPacks(chkr *checker.Checker) []error {
+func checkPacks(chkr *repository.Checker) []error {
 	return collectErrors(context.TODO(), chkr.Packs)
 }
 
@@ -52,7 +52,7 @@ func checkStruct(chkr *checker.Checker) []error {
 	})
 }
 
-func checkData(chkr *checker.Checker) []error {
+func checkData(chkr *repository.Checker) []error {
 	return collectErrors(
 		context.TODO(),
 		func(ctx context.Context, errCh chan<- error) {
@@ -76,7 +76,8 @@ func TestCheckRepo(t *testing.T) {
 	repo, _ := repository.TestFromFixture(t, checkerTestData)
 
 	chkr := checker.New(repo, false)
-	hints, errs := chkr.LoadIndex(context.TODO(), restic.NoopTerminalCounterFactory)
+	packChkr := repo.Checker()
+	hints, errs := packChkr.LoadIndex(context.TODO(), restic.NoopTerminalCounterFactory)
 	if len(errs) > 0 {
 		t.Fatalf("expected no errors, got %v: %v", len(errs), errs)
 	}
@@ -85,7 +86,7 @@ func TestCheckRepo(t *testing.T) {
 		t.Fatal("expected mixed pack warnings, got none")
 	}
 
-	test.OKs(t, checkPacks(chkr))
+	test.OKs(t, checkPacks(packChkr))
 	test.OKs(t, checkStruct(chkr))
 }
 
@@ -96,14 +97,14 @@ func TestMissingPack(t *testing.T) {
 	packID := restic.TestParseID("657f7fb64f6a854fff6fe9279998ee09034901eded4e6db9bcee0e59745bbce6")
 	test.OK(t, be.Remove(context.TODO(), backend.Handle{Type: backend.PackFile, Name: packID.String()}))
 
-	chkr := checker.New(repo, false)
-	hints, errs := chkr.LoadIndex(context.TODO(), restic.NoopTerminalCounterFactory)
+	packChkr := repo.Checker()
+	hints, errs := packChkr.LoadIndex(context.TODO(), restic.NoopTerminalCounterFactory)
 	if len(errs) > 0 {
 		t.Fatalf("expected no errors, got %v: %v", len(errs), errs)
 	}
 	assertOnlyMixedPackHints(t, hints)
 
-	errs = checkPacks(chkr)
+	errs = checkPacks(packChkr)
 
 	test.Assert(t, len(errs) == 1,
 		"expected exactly one error, got %v", len(errs))
@@ -124,14 +125,14 @@ func TestUnreferencedPack(t *testing.T) {
 	indexID := restic.TestParseID("3f1abfcb79c6f7d0a3be517d2c83c8562fba64ef2c8e9a3544b4edaf8b5e3b44")
 	test.OK(t, be.Remove(context.TODO(), backend.Handle{Type: backend.IndexFile, Name: indexID.String()}))
 
-	chkr := checker.New(repo, false)
-	hints, errs := chkr.LoadIndex(context.TODO(), restic.NoopTerminalCounterFactory)
+	packChkr := repo.Checker()
+	hints, errs := packChkr.LoadIndex(context.TODO(), restic.NoopTerminalCounterFactory)
 	if len(errs) > 0 {
 		t.Fatalf("expected no errors, got %v: %v", len(errs), errs)
 	}
 	assertOnlyMixedPackHints(t, hints)
 
-	errs = checkPacks(chkr)
+	errs = checkPacks(packChkr)
 
 	test.Assert(t, len(errs) == 1,
 		"expected exactly one error, got %v", len(errs))
@@ -162,13 +163,14 @@ func TestUnreferencedBlobs(t *testing.T) {
 	sort.Sort(unusedBlobsBySnapshot)
 
 	chkr := checker.New(repo, true)
-	hints, errs := chkr.LoadIndex(context.TODO(), restic.NoopTerminalCounterFactory)
+	packChkr := repo.Checker()
+	hints, errs := packChkr.LoadIndex(context.TODO(), restic.NoopTerminalCounterFactory)
 	if len(errs) > 0 {
 		t.Fatalf("expected no errors, got %v: %v", len(errs), errs)
 	}
 	assertOnlyMixedPackHints(t, hints)
 
-	test.OKs(t, checkPacks(chkr))
+	test.OKs(t, checkPacks(packChkr))
 	test.OKs(t, checkStruct(chkr))
 
 	blobs, err := chkr.UnusedBlobs(context.TODO())
@@ -203,8 +205,8 @@ func TestModifiedIndex(t *testing.T) {
 	}
 	test.OK(t, be.Save(context.TODO(), h2, backend.NewByteReader(data, be.Hasher())))
 
-	chkr := checker.New(repo, false)
-	hints, errs := chkr.LoadIndex(context.TODO(), restic.NoopTerminalCounterFactory)
+	packChkr := repo.Checker()
+	hints, errs := packChkr.LoadIndex(context.TODO(), restic.NoopTerminalCounterFactory)
 	if len(errs) == 0 {
 		t.Fatalf("expected errors not found")
 	}
@@ -222,8 +224,8 @@ func TestDuplicatePacksInIndex(t *testing.T) {
 	repository.TestInjectKey(t, restic.TestParseID("b9883c60bed42db51be171ca52f055104b6ea7cfa2bc381c05b2b1f78231280c"), `{"mac":{"k":"maQ4ILA872XnDxHVEno94A==","r":"OptMBABwkgIsMQcHME8cBw=="},"encrypt":"janrR1efN7HyQ8kOZ9zhHixooZ/e+WelH0mT4v9WskQ="}`)
 	repo, _ := repository.TestFromFixture(t, checkerDuplicateIndexTestData)
 
-	chkr := checker.New(repo, false)
-	hints, errs := chkr.LoadIndex(context.TODO(), restic.NoopTerminalCounterFactory)
+	packChkr := repo.Checker()
+	hints, errs := packChkr.LoadIndex(context.TODO(), restic.NoopTerminalCounterFactory)
 	if len(hints) == 0 {
 		t.Fatalf("did not get expected checker hints for duplicate packs in indexes")
 	}
@@ -362,8 +364,9 @@ func TestCheckerModifiedData(t *testing.T) {
 			checkRepo := repository.TestOpenBackend(t, test.be)
 
 			chkr := checker.New(checkRepo, false)
+			packChkr := checkRepo.Checker()
 
-			hints, errs := chkr.LoadIndex(context.TODO(), restic.NoopTerminalCounterFactory)
+			hints, errs := packChkr.LoadIndex(context.TODO(), restic.NoopTerminalCounterFactory)
 			if len(errs) > 0 {
 				t.Fatalf("expected no errors, got %v: %v", len(errs), errs)
 			}
@@ -374,7 +377,7 @@ func TestCheckerModifiedData(t *testing.T) {
 
 			test.damage()
 			var err error
-			for _, err := range checkPacks(chkr) {
+			for _, err := range checkPacks(packChkr) {
 				t.Logf("pack error: %v", err)
 			}
 
@@ -382,7 +385,7 @@ func TestCheckerModifiedData(t *testing.T) {
 				t.Logf("struct error: %v", err)
 			}
 
-			for _, cerr := range checkData(chkr) {
+			for _, cerr := range checkData(packChkr) {
 				t.Logf("data error: %v", cerr)
 				if err == nil {
 					err = cerr
@@ -427,13 +430,14 @@ func TestCheckerNoDuplicateTreeDecodes(t *testing.T) {
 	}
 
 	chkr := checker.New(checkRepo, false)
-	hints, errs := chkr.LoadIndex(context.TODO(), restic.NoopTerminalCounterFactory)
+	packChkr := repo.Checker()
+	hints, errs := packChkr.LoadIndex(context.TODO(), restic.NoopTerminalCounterFactory)
 	if len(errs) > 0 {
 		t.Fatalf("expected no errors, got %v: %v", len(errs), errs)
 	}
 	assertOnlyMixedPackHints(t, hints)
 
-	test.OKs(t, checkPacks(chkr))
+	test.OKs(t, checkPacks(packChkr))
 	test.OKs(t, checkStruct(chkr))
 	test.Assert(t, len(checkRepo.loadedTrees) > 0, "intercepting tree loading did not work")
 	test.Assert(t, !checkRepo.DuplicateTree, "detected duplicate tree loading")
@@ -538,13 +542,14 @@ func TestCheckerBlobTypeConfusion(t *testing.T) {
 	}
 
 	chkr := checker.New(delayRepo, false)
+	packChkr := repo.Checker()
 
 	go func() {
 		<-ctx.Done()
 		delayRepo.Unblock()
 	}()
 
-	hints, errs := chkr.LoadIndex(ctx, restic.NoopTerminalCounterFactory)
+	hints, errs := packChkr.LoadIndex(ctx, restic.NoopTerminalCounterFactory)
 	if len(errs) > 0 {
 		t.Fatalf("expected no errors, got %v: %v", len(errs), errs)
 	}
@@ -568,12 +573,13 @@ func TestCheckerBlobTypeConfusion(t *testing.T) {
 	test.Assert(t, delayRepo.Triggered, "delay repository did not trigger")
 }
 
-func loadBenchRepository(t *testing.B) (*checker.Checker, restic.Repository) {
+func loadBenchRepository(t *testing.B) (*checker.Checker, *repository.Checker, restic.Repository) {
 	repository.TestInjectKey(t, restic.TestParseID("7bb3065bfb17da7430dc4dde4741d6db3dd83fdb0829500cf105755e067f879a"), `{"mac":{"k":"W1Y8bmQNJg6TAmuDt7lbpQ==","r":"r43DBmAdmwtQneoBTGAABQ=="},"encrypt":"JuZGBs6joRiLzqkyMWhmbZMLHe8+5oH6MDE5I6M8R/I="}`)
 	repo, _ := repository.TestFromFixture(t, checkerTestData)
 
 	chkr := checker.New(repo, false)
-	hints, errs := chkr.LoadIndex(context.TODO(), restic.NoopTerminalCounterFactory)
+	packChkr := repo.Checker()
+	hints, errs := packChkr.LoadIndex(context.TODO(), restic.NoopTerminalCounterFactory)
 	if len(errs) > 0 {
 		t.Fatalf("expected no errors, got %v: %v", len(errs), errs)
 	}
@@ -583,23 +589,23 @@ func loadBenchRepository(t *testing.B) (*checker.Checker, restic.Repository) {
 			t.Fatalf("expected mixed pack hint, got %v", err)
 		}
 	}
-	return chkr, repo
+	return chkr, packChkr, repo
 }
 
 func BenchmarkChecker(t *testing.B) {
-	chkr, _ := loadBenchRepository(t)
+	chkr, packChkr, _ := loadBenchRepository(t)
 
 	t.ResetTimer()
 
 	for i := 0; i < t.N; i++ {
-		test.OKs(t, checkPacks(chkr))
+		test.OKs(t, checkPacks(packChkr))
 		test.OKs(t, checkStruct(chkr))
-		test.OKs(t, checkData(chkr))
+		test.OKs(t, checkData(packChkr))
 	}
 }
 
 func benchmarkSnapshotScaling(t *testing.B, newSnapshots int) {
-	chkr, repo := loadBenchRepository(t)
+	chkr, packChkr, repo := loadBenchRepository(t)
 
 	snID := restic.TestParseID("51d249d28815200d59e4be7b3f21a157b864dc343353df9d8e498220c2499b02")
 	sn2, err := data.LoadSnapshot(context.TODO(), repo, snID)
@@ -625,9 +631,9 @@ func benchmarkSnapshotScaling(t *testing.B, newSnapshots int) {
 	t.ResetTimer()
 
 	for i := 0; i < t.N; i++ {
-		test.OKs(t, checkPacks(chkr))
+		test.OKs(t, checkPacks(packChkr))
 		test.OKs(t, checkStruct(chkr))
-		test.OKs(t, checkData(chkr))
+		test.OKs(t, checkData(packChkr))
 	}
 }
 
@@ -648,7 +654,8 @@ func TestCheckerUnorderedTree(t *testing.T) {
 	test.OK(t, err)
 
 	chkr := checker.New(repo, true)
-	hints, errs := chkr.LoadIndex(ctx, restic.NoopTerminalCounterFactory)
+	packChkr := repo.Checker()
+	hints, errs := packChkr.LoadIndex(ctx, restic.NoopTerminalCounterFactory)
 	if len(errs) > 0 {
 		t.Fatalf("expected no index errors, got %v", errs)
 	}

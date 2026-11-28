@@ -1550,6 +1550,7 @@ func TestArchiverSnapshot(t *testing.T) {
 			}
 			TestEnsureSnapshot(t, repo, snapshotID, want)
 
+			repository.TestCheckRepo(t, repo)
 			checker.TestCheckRepo(t, repo)
 
 			// check that the snapshot contains the targets with absolute paths
@@ -1773,6 +1774,7 @@ func TestArchiverSnapshotSelect(t *testing.T) {
 			}
 			TestEnsureSnapshot(t, repo, snapshotID, want)
 
+			repository.TestCheckRepo(t, repo)
 			checker.TestCheckRepo(t, repo)
 		})
 	}
@@ -1862,6 +1864,7 @@ func TestArchiverExplicitBackupTarget(t *testing.T) {
 			t.Logf("saved as %v", snapshotID.Str())
 
 			TestEnsureSnapshot(t, repo, snapshotID, test.want)
+			repository.TestCheckRepo(t, repo)
 			checker.TestCheckRepo(t, repo)
 		})
 	}
@@ -2086,6 +2089,7 @@ func TestArchiverParent(t *testing.T) {
 				t.Logf("testfs: %v", testFS)
 			}
 
+			repository.TestCheckRepo(t, repo)
 			checker.TestCheckRepo(t, repo)
 		})
 	}
@@ -2240,6 +2244,7 @@ func TestArchiverErrorReporting(t *testing.T) {
 			}
 			TestEnsureSnapshot(t, repo, snapshotID, want)
 
+			repository.TestCheckRepo(t, repo)
 			checker.TestCheckRepo(t, repo)
 		})
 	}
@@ -2631,6 +2636,7 @@ func TestMetadataChanged(t *testing.T) {
 	// make sure the content matches
 	TestEnsureFileContent(context.Background(), t, repo, "testfile", node3, files["testfile"].(TestFile))
 
+	repository.TestCheckRepo(t, repo)
 	checker.TestCheckRepo(t, repo)
 }
 

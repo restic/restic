@@ -249,13 +249,14 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 	defer unlock()
 
 	chkr := checker.New(repo, opts.CheckUnused)
+	packChkr := repo.Checker()
 	err = chkr.LoadSnapshots(ctx, &opts.SnapshotFilter, args)
 	if err != nil {
 		return summary, err
 	}
 
 	printer.P("load indexes\n")
-	hints, errs := chkr.LoadIndex(ctx, printer)
+	hints, errs := packChkr.LoadIndex(ctx, printer)
 	if ctx.Err() != nil {
 		return summary, ctx.Err()
 	}
@@ -304,7 +305,7 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 	errChan := make(chan error)
 
 	printer.P("check all packs\n")
-	go chkr.Packs(ctx, errChan)
+	go packChkr.Packs(ctx, errChan)
 
 	for err := range errChan {
 		var packErr *repository.ErrPackMetadata
@@ -394,7 +395,7 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 	if readDataFilter != nil {
 		errChan := make(chan error)
 
-		go chkr.ReadPacks(ctx, readDataFilter, printer, errChan)
+		go packChkr.ReadPacks(ctx, chkr.ReadPacksFilter(readDataFilter), printer, errChan)
 
 		for err := range errChan {
 			errorsFound = true
