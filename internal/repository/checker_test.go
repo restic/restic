@@ -20,7 +20,7 @@ import (
 	rtest "github.com/restic/restic/internal/test"
 )
 
-var checkerTestData = filepath.Join("..", "checker", "testdata", "checker-test-repo.tar.gz")
+var checkerTestData = filepath.Join("..", "data", "checker", "testdata", "checker-test-repo.tar.gz")
 
 func testWrapCheckPack(ctx context.Context, t *testing.T, repo *Repository,
 	packID restic.ID, blobs pack.Blobs, size int64,
