@@ -37,8 +37,6 @@ linters:
           deny:
             - pkg: "github.com/restic/restic/internal/restic"
               desc: "internal/restic should not be imported to keep the architectural layers intact"
-            - pkg: "github.com/restic/restic/internal/repository"
-              desc: "internal/repository should not be imported to keep the architectural layers intact"
         repository-internals:
           files:
             - "**"
@@ -46,6 +44,18 @@ linters:
           deny:
             - pkg: "github.com/restic/restic/internal/repository/"
               desc: "packages below internal/repository should not be imported to not depend on repository internals"
+        # Internal dependencies should not import internal/repository if it can be avoided.
+        # Tests are exempt. New dependencies may only be added for command level functionality.
+        internal-repository:
+          files:
+            - "**/internal/**"
+            - "!**/internal/repository/**"
+            - "!**/internal/global/**"
+            - "!**/internal/migrations/**"
+            - "!**/*_test.go"
+          deny:
+            - pkg: "github.com/restic/restic/internal/repository$"
+              desc: "internal/repository should not be imported to keep the architectural layers intact"
     importas:
       alias:
         - pkg: github.com/restic/restic/internal/test
@@ -78,7 +88,7 @@ linters:
         text: "package-comments: should have a package comment"
       # staticcheck: there's no easy way to replace these packages
       - path: (.+)\.go$
-        text: 'SA1019: golang.org/x/crypto/poly1305 is deprecated'
+        text: "SA1019: golang.org/x/crypto/poly1305 is deprecated"
       - path: (.+)\.go$
         text: "redefines-builtin-id:"
       # revive: collection of helpers to implement a backend, more descriptive names would be too repetitive
