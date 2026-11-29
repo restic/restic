@@ -59,7 +59,7 @@ func TestWriter(t *testing.T) {
 	_, err := w.Write(data)
 	rtest.OK(t, err)
 
-	ids, err := w.Flush()
+	ids, err := w.Complete()
 	rtest.OK(t, err)
 
 	rtest.Equals(t, 3, len(ids))
@@ -94,7 +94,7 @@ func TestWriterStats(t *testing.T) {
 
 			_, err := w.Write(data)
 			rtest.OK(t, err)
-			_, err = w.Flush()
+			_, err = w.Complete()
 			rtest.OK(t, err)
 
 			blobs, size, sizeInRepo := w.Stats()
@@ -105,15 +105,15 @@ func TestWriterStats(t *testing.T) {
 	}
 }
 
-func TestWriterWriteAfterFlush(t *testing.T) {
+func TestWriterWriteAfterComplete(t *testing.T) {
 	saver := &saveBlobAsyncStub{pool: restic.NewBlobBufferPool(8)}
 	w := object.NewWriter(context.TODO(), restic.DataBlob, &chunkOnByteStub{splitByte: 42}, saver)
 
-	_, err := w.Flush()
+	_, err := w.Complete()
 	rtest.OK(t, err)
 	n, err := w.Write([]byte{3})
 	rtest.Equals(t, 0, n)
-	rtest.Equals(t, "writer already flushed", err.Error())
+	rtest.Equals(t, "writer already completed", err.Error())
 }
 
 func TestWriterSaveError(t *testing.T) {
@@ -124,6 +124,17 @@ func TestWriterSaveError(t *testing.T) {
 	_, err := w.Write([]byte{1, 42, 2})
 	rtest.OK(t, err)
 
-	_, gotErr := w.Flush()
+	_, gotErr := w.Complete()
 	rtest.Equals(t, saveErr, gotErr)
+}
+
+func TestWriterCancelDoesNotSaveTail(t *testing.T) {
+	saver := &saveBlobAsyncStub{pool: restic.NewBlobBufferPool(8)}
+	w := object.NewWriter(context.TODO(), restic.DataBlob, &chunkOnByteStub{splitByte: 42}, saver)
+
+	_, err := w.Write([]byte{1, 2, 3})
+	rtest.OK(t, err)
+
+	w.Cancel()
+	rtest.Equals(t, 0, len(saver.ids))
 }

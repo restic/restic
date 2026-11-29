@@ -35,10 +35,11 @@ func (fs *fakeFileSystem) saveFile(ctx context.Context, uploader restic.BlobSave
 	writer := object.NewWriter(ctx, restic.DataBlob, chnker, uploader)
 	_, err := io.Copy(writer, rd)
 	if err != nil {
+		writer.Cancel()
 		fs.t.Fatalf("unable to save file in repo: %v", err)
 	}
 
-	ids, err := writer.Flush()
+	ids, err := writer.Complete()
 	if err != nil {
 		fs.t.Fatalf("error flushing file: %v", err)
 	}

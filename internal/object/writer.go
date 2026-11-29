@@ -5,24 +5,28 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"sync/atomic"
 
 	"github.com/restic/restic/internal/restic"
 )
 
+// Writer writes data as blobs to a repository using chunker to split the data
+// into chunks. It must either be completed to get the chunk IDs or cancelled
+// to free the buffer.
 type Writer struct {
 	ctx    context.Context
 	tpe    restic.BlobType
 	chnker restic.Chunker
 	saver  restic.BlobSaverAsync
 
-	buf     *restic.BlobBuffer
-	flushed bool // writer flushed by user
+	buf *restic.BlobBuffer
 
-	lock        sync.Mutex
-	content     restic.IDs
-	remaining   int
-	completed   bool // completeCb was called
-	completeErr error
+	lock              sync.Mutex
+	content           restic.IDs
+	remaining         int
+	completionStarted atomic.Bool // completion was requested by user
+	completed         bool        // completion callback was called
+	completeErr       error
 
 	// statistics
 	blobs        int
@@ -48,13 +52,14 @@ func NewWriter(ctx context.Context, tpe restic.BlobType, chnker restic.Chunker, 
 }
 
 func (w *Writer) Write(data []byte) (int, error) {
-	if w.flushed {
-		return 0, errors.New("writer already flushed")
+	if w.completionStarted.Load() {
+		return 0, errors.New("writer already completed")
 	}
 
 	n := len(data)
 	for len(data) > 0 {
 		if w.ctx.Err() != nil {
+			w.releaseBuffer()
 			return n - len(data), w.ctx.Err()
 		}
 
@@ -80,6 +85,13 @@ func (w *Writer) acquireBuffer() {
 	w.buf = w.saver.BlobBufferPool().Get()
 }
 
+func (w *Writer) releaseBuffer() {
+	if w.buf != nil {
+		w.buf.Release()
+		w.buf = nil
+	}
+}
+
 func (w *Writer) submitBuffer() {
 	if w.buf == nil {
 		return
@@ -90,20 +102,23 @@ func (w *Writer) submitBuffer() {
 	}
 
 	size := len(w.buf.Data)
-	w.saver.SaveBlobAsync(w.ctx, w.tpe, w.buf, restic.ID{}, false, w.blobSaved(size))
+	w.lock.Lock()
+	index := len(w.content)
+	w.content = append(w.content, restic.ID{})
+	w.remaining++
+	w.lock.Unlock()
+	w.saver.SaveBlobAsync(w.ctx, w.tpe, w.buf, restic.ID{}, false, w.blobSaved(index, size))
 	w.buf = nil
 	w.CompleteBlob(uint64(size))
 }
 
-func (w *Writer) blobSaved(size int) func(newID restic.ID, known bool, sizeInRepo int, err error) {
-	w.lock.Lock()
-	index := len(w.content)
-	w.content = append(w.content, restic.ID{})
-	w.lock.Unlock()
-
+func (w *Writer) blobSaved(index, size int) func(newID restic.ID, known bool, sizeInRepo int, err error) {
 	return func(newID restic.ID, known bool, sizeInRepo int, err error) {
 		w.lock.Lock()
-		defer w.lock.Unlock()
+		if w.completed {
+			w.lock.Unlock()
+			return
+		}
 
 		if err != nil {
 			if w.completeErr == nil {
@@ -119,65 +134,84 @@ func (w *Writer) blobSaved(size int) func(newID restic.ID, known bool, sizeInRep
 		}
 
 		w.remaining--
-		w.tryComplete()
+		complete := w.tryComplete()
+		w.lock.Unlock()
+		if complete != nil {
+			ids, completeErr := w.completionResult()
+			complete(ids, completeErr)
+		}
 	}
 }
 
-// tryComplete must be called with w.lock held.
-func (w *Writer) tryComplete() {
-	if w.remaining != 0 {
-		return
-	}
-	if w.completed {
-		if w.completeErr != nil {
-			return
-		}
-		panic("completed twice")
+// tryComplete returns the completion callback once all submitted blobs have
+// finished. It must be called with w.lock held.
+func (w *Writer) tryComplete() func(restic.IDs, error) {
+	if !w.completionStarted.Load() || w.remaining != 0 || w.completed {
+		return nil
 	}
 	w.completed = true
+	return w.completeCb
+}
 
+func (w *Writer) completionResult() (restic.IDs, error) {
+	w.lock.Lock()
+	defer w.lock.Unlock()
 	if w.completeErr != nil {
-		w.completeCb(nil, w.completeErr)
-		return
+		return nil, w.completeErr
 	}
-
 	for _, id := range w.content {
 		if id.IsNull() {
 			panic("completed object with null ID")
 		}
 	}
-
-	w.completeCb(w.content, nil)
+	return w.content, nil
 }
 
-func (w *Writer) Flush() (restic.IDs, error) {
-	var flushErr error
+// Complete finishes writing the object and waits for all submitted blobs.
+func (w *Writer) Complete() (restic.IDs, error) {
+	var result restic.IDs
+	var completeErr error
 	ch := make(chan struct{})
-	w.FlushAsync(func(_ restic.IDs, err error) {
-		flushErr = err
+	w.CompleteAsync(func(ids restic.IDs, err error) {
+		result = ids
+		completeErr = err
 		close(ch)
 	})
-	select {
-	case <-w.ctx.Done():
-		return nil, w.ctx.Err()
-	case <-ch:
-		return w.content, flushErr
-	}
+	<-ch
+	return result, completeErr
 }
 
-func (w *Writer) FlushAsync(cb func(ids restic.IDs, err error)) {
-	if w.flushed {
-		panic("writer already flushed")
+// Cancel stops writing the object and releases buffers.
+func (w *Writer) Cancel() {
+	if w.completionStarted.Load() {
+		panic("writer already completed")
 	}
-	w.flushed = true
-	w.submitBuffer()
 
-	w.completeCb = cb
+	w.releaseBuffer()
 	w.lock.Lock()
-	// add number of expected blobs at once to prevent premature completion
-	w.remaining += len(w.content)
-	w.tryComplete()
+	w.completionStarted.Store(true)
+	w.completed = true
 	w.lock.Unlock()
+}
+
+// CompleteAsync finishes writing the object and calls cb when all submitted
+// blobs have finished.
+func (w *Writer) CompleteAsync(cb func(ids restic.IDs, err error)) {
+	if w.completionStarted.Load() {
+		panic("writer already completed")
+	}
+
+	// can be written without a lock because tryComplete cannot complete yet
+	w.completeCb = cb
+	w.submitBuffer()
+	w.lock.Lock()
+	w.completionStarted.Store(true)
+	complete := w.tryComplete()
+	w.lock.Unlock()
+	if complete != nil {
+		ids, completeErr := w.completionResult()
+		complete(ids, completeErr)
+	}
 }
 
 func (w *Writer) Stats() (int, uint64, uint64) {

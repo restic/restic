@@ -135,16 +135,18 @@ func (s *fileSaver) saveFile(ctx context.Context, chnker restic.Chunker, snPath 
 	size, err := io.Copy(writer, f)
 	if err != nil {
 		_ = f.Close()
+		writer.Cancel()
 		completeError(err)
 		return
 	}
 	finishReading()
 	err = f.Close()
 	if err != nil {
+		writer.Cancel()
 		completeError(err)
 		return
 	}
-	writer.FlushAsync(func(ids restic.IDs, err error) {
+	writer.CompleteAsync(func(ids restic.IDs, err error) {
 		if err != nil {
 			completeError(err)
 			return
