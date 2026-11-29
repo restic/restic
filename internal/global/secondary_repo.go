@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/restic/restic/internal/errors"
+	"github.com/restic/restic/internal/restic"
 	"github.com/spf13/pflag"
 )
 
@@ -75,6 +76,8 @@ func (opts *SecondaryRepoOptions) FillGlobalOpts(ctx context.Context, gopts Opti
 
 	var err error
 	dstGopts := gopts
+	dstGopts.Key = nil
+	dstGopts.KeyID = restic.ID{}
 	var pwdEnv string
 
 	if hasFromRepo {

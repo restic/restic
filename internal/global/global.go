@@ -65,6 +65,8 @@ type Options struct {
 	limiter.Limits
 
 	Password string
+	Key      *repository.MasterKey
+	KeyID    restic.ID
 	Term     ui.Terminal
 
 	Backends                              *location.Registry
@@ -372,6 +374,17 @@ func createRepositoryInstance(be backend.Backend, gopts Options) (*repository.Re
 
 // decryptRepository handles password reading and decrypts the repository.
 func decryptRepository(ctx context.Context, s *repository.Repository, gopts *Options, printer restic.Printer) error {
+	if gopts.Key != nil {
+		err := s.UseKey(ctx, gopts.Key, gopts.KeyID)
+		if err != nil {
+			if errors.IsFatal(err) {
+				return err
+			}
+			return errors.Fatalf("%s", err)
+		}
+		return nil
+	}
+
 	passwordTriesLeft := 1
 	if gopts.Term.InputIsTerminal() && gopts.Password == "" && !gopts.InsecureNoPassword {
 		passwordTriesLeft = 3

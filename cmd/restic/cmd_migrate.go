@@ -5,6 +5,7 @@ import (
 
 	"github.com/restic/restic/internal/global"
 	"github.com/restic/restic/internal/migrations"
+	"github.com/restic/restic/internal/repository"
 	"github.com/restic/restic/internal/restic"
 	"github.com/restic/restic/internal/ui"
 	"github.com/restic/restic/internal/ui/progress"
@@ -76,7 +77,7 @@ func checkMigrations(ctx context.Context, repo restic.Repository, printer restic
 	return nil
 }
 
-func applyMigrations(ctx context.Context, opts MigrateOptions, gopts global.Options, repo restic.Repository, args []string, term ui.Terminal, printer restic.Printer) error {
+func applyMigrations(ctx context.Context, opts MigrateOptions, gopts global.Options, repo *repository.Repository, args []string, term ui.Terminal, printer restic.Printer) error {
 	var firsterr error
 	for _, name := range args {
 		found := false
@@ -107,6 +108,8 @@ func applyMigrations(ctx context.Context, opts MigrateOptions, gopts global.Opti
 					checkGopts := gopts
 					// the repository is already locked
 					checkGopts.NoLock = true
+					checkGopts.Key = repo.Key()
+					checkGopts.KeyID = repo.KeyID()
 
 					_, err = runCheck(ctx, checkOptions, checkGopts, []string{}, term)
 					if err != nil {
