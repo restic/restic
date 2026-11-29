@@ -23,6 +23,7 @@ import (
 	"github.com/restic/restic/internal/global"
 	"github.com/restic/restic/internal/ui"
 	"github.com/restic/restic/internal/ui/progress"
+	"github.com/restic/restic/internal/ui/quote"
 
 	"github.com/restic/restic/internal/fuse"
 
@@ -201,7 +202,7 @@ func runMount(ctx context.Context, opts MountOptions, gopts global.Options, args
 		err = fusefs.Serve(c, root)
 	}()
 
-	printer.S("Now serving the repository at %s", ui.Quote(mountpoint))
+	printer.S("Now serving the repository at %s", quote.String(mountpoint))
 	printer.S("Use another terminal or tool to browse the contents of this folder.")
 	printer.S("When finished, quit with Ctrl-c here or umount the mountpoint.")
 	debug.Log("serving mount at %v", mountpoint)

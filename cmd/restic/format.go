@@ -7,11 +7,12 @@ import (
 	"github.com/restic/restic/internal/data"
 	"github.com/restic/restic/internal/global"
 	"github.com/restic/restic/internal/ui"
+	"github.com/restic/restic/internal/ui/quote"
 )
 
 func formatNodeOutput(n lsNodeOutput, long bool, human bool) string {
 	if !long {
-		return ui.Quote(n.Path)
+		return quote.String(n.Path)
 	}
 
 	var mode os.FileMode
@@ -31,7 +32,7 @@ func formatNodeOutput(n lsNodeOutput, long bool, human bool) string {
 		mode = os.ModeDir
 	case data.NodeTypeSymlink:
 		mode = os.ModeSymlink
-		target = fmt.Sprintf(" -> %s", ui.Quote(n.LinkTarget))
+		target = fmt.Sprintf(" -> %s", quote.String(n.LinkTarget))
 	case data.NodeTypeDev:
 		mode = os.ModeDevice
 	case data.NodeTypeCharDev:
@@ -44,7 +45,7 @@ func formatNodeOutput(n lsNodeOutput, long bool, human bool) string {
 
 	return fmt.Sprintf("%s %5d %5d %s %s %s%s",
 		mode|n.Mode, n.UID, n.GID, size,
-		n.ModTime.Local().Format(global.TimeFormat), ui.Quote(n.Path),
+		n.ModTime.Local().Format(global.TimeFormat), quote.String(n.Path),
 		target)
 }
 

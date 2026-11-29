@@ -8,6 +8,7 @@ import (
 	"text/template"
 
 	"github.com/restic/restic/internal/ui"
+	"github.com/restic/restic/internal/ui/quote"
 )
 
 // Table contains data for a table to be printed.
@@ -28,9 +29,9 @@ type Table struct {
 func quoteField(v any) (any, error) {
 	switch x := v.(type) {
 	case string:
-		return ui.Quote(x), nil
+		return quote.String(x), nil
 	case []string:
-		return ui.QuoteSlice(x), nil
+		return quote.Slice(x), nil
 	default:
 		return nil, fmt.Errorf("quote: unsupported type %T", v)
 	}
