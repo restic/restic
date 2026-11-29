@@ -190,7 +190,7 @@ func TestFindPackfile(t *testing.T) {
 				packID = pb.PackID()
 				done = true
 			}
-		})
+		}
 		rtest.OK(t, err)
 
 		rtest.Assert(t, !packID.IsNull(), "expected a valid tree packfile ID")
@@ -237,7 +237,7 @@ func TestFindPackID(t *testing.T) {
 		// load Index
 		rtest.OK(t, repo.LoadIndex(ctx, restic.NoopTerminalCounterFactory))
 		// go through all index entries and collect last data and last tree packfile(s)
-		rtest.OK(t, repo.ListBlobs(ctx, func(blob restic.PackBlob) {
+		for blob := range repo.ListBlobs() {
 			switch blob.Handle().Type {
 			case restic.DataBlob:
 				dataPackID = blob.PackID()
@@ -338,7 +338,7 @@ func TestFindShowPackID(t *testing.T) {
 		dataBlob := restic.ID{}
 		TPackID := restic.ID{}
 		BPackID := restic.ID{}
-		err = repo.ListBlobs(ctx, func(pb restic.PackBlob) {
+		for pb := range repo.ListBlobs() {
 			h := pb.Handle()
 			switch h.Type {
 			case restic.TreeBlob:
@@ -353,7 +353,7 @@ func TestFindShowPackID(t *testing.T) {
 					doneB = true
 				}
 			}
-		})
+		}
 		rtest.OK(t, err)
 
 		rtest.Assert(t, !TPackID.IsNull(), "expected a tree packfile ID")
