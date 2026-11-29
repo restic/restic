@@ -37,6 +37,17 @@ linters:
           deny:
             - pkg: "github.com/restic/restic/internal/restic"
               desc: "internal/restic should not be imported to keep the architectural layers intact"
+        # Limit which internal packages may directly work with backends. Tests are exempt.
+        backend-internals:
+          files:
+            - "**/internal/**"
+            - "!**/internal/backend/**"
+            - "!**/internal/global/**"
+            - "!**/internal/repository/**"
+            - "!**/*_test.go"
+          deny:
+            - pkg: "github.com/restic/restic/internal/backend"
+              desc: "internal/backend and subpackages should not be imported to keep the architectural layers intact"
         repository-internals:
           files:
             - "**"
