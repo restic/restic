@@ -16,8 +16,8 @@ import (
 )
 
 type testPackBlob struct {
-	packID restic.ID
-	handle restic.BlobHandle
+	packID     restic.ID
+	handle     restic.BlobHandle
 	ciphertext uint
 	plaintext  uint
 	compressed bool
