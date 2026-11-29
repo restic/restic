@@ -14,6 +14,7 @@ import (
 	"github.com/restic/restic/internal/restic"
 	"github.com/restic/restic/internal/ui"
 	"github.com/restic/restic/internal/ui/progress"
+	"github.com/restic/restic/internal/ui/quote"
 	"github.com/restic/restic/internal/ui/table"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -344,13 +345,13 @@ func PrintSnapshotGroupHeader(stdout io.Writer, groupKeyJSON string) error {
 	header := "snapshots"
 	var infoStrings []string
 	if key.Hostname != "" {
-		infoStrings = append(infoStrings, "host ["+ui.Quote(key.Hostname)+"]")
+		infoStrings = append(infoStrings, "host ["+quote.String(key.Hostname)+"]")
 	}
 	if key.Tags != nil {
-		infoStrings = append(infoStrings, "tags ["+strings.Join(ui.QuoteSlice(key.Tags), ", ")+"]")
+		infoStrings = append(infoStrings, "tags ["+strings.Join(quote.Slice(key.Tags), ", ")+"]")
 	}
 	if key.Paths != nil {
-		infoStrings = append(infoStrings, "paths ["+strings.Join(ui.QuoteSlice(key.Paths), ", ")+"]")
+		infoStrings = append(infoStrings, "paths ["+strings.Join(quote.Slice(key.Paths), ", ")+"]")
 	}
 	if infoStrings != nil {
 		header += " for (" + strings.Join(infoStrings, ", ") + ")"

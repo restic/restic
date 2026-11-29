@@ -11,6 +11,7 @@ import (
 
 	tty "github.com/restic/restic/internal/terminal"
 	"github.com/restic/restic/internal/ui"
+	"github.com/restic/restic/internal/ui/quote"
 )
 
 var _ ui.Terminal = &terminal{}
@@ -396,7 +397,7 @@ func sanitizeLines(lines []string, width int) []string {
 	sanitized := make([]string, len(lines))
 	// Sanitize lines and truncate them if they're too long.
 	for i, line := range lines {
-		line = ui.Quote(line)
+		line = quote.String(line)
 		if width > 0 {
 			line = ui.Truncate(line, width-2)
 		}
