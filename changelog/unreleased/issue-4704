@@ -11,4 +11,4 @@ marked `FILE_ATTRIBUTE_RECALL_ON_OPEN`, when `--exclude-cloud-files` is set. A
 local file that is only marked offline is still backed up.
 
 https://github.com/restic/restic/issues/4704
-https://github.com/restic/restic/pull/PRNUMBER
+https://github.com/restic/restic/pull/22231
