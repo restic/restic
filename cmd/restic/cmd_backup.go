@@ -548,7 +548,7 @@ func runBackup(ctx context.Context, opts BackupOptions, gopts global.Options, te
 	defer progressReporter.Done()
 
 	// rejectByNameFuncs collect functions that can reject items from the backup based on path only
-	rejectByNameFuncs, err := collectRejectByNameFuncs(opts, repo, printer.E)
+	rejectByNameFuncs, err := collectRejectByNameFuncs(&opts, repo, printer.E)
 	if err != nil {
 		return err
 	}
@@ -680,6 +680,7 @@ func runBackup(ctx context.Context, opts BackupOptions, gopts global.Options, te
 		arch.ChangeIgnoreFlags |= archiver.ChangeIgnoreCtime
 	}
 
+	printer.P("opts.Excludes %+v", opts.Excludes)
 	snapshotOpts := archiver.SnapshotOptions{
 		Excludes:        opts.Excludes,
 		Tags:            opts.Tags.Flatten(),
