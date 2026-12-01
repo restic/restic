@@ -247,6 +247,25 @@ The following may work:
 
     $ restic -r sftp:user@nas:/restic-repo init
 
+A relative path can also cause restic to fail to remove its lock files at the
+end of an operation, even though the lock file exists and can be removed with
+an sftp client. Restic then retries until it gives up:
+
+::
+
+    $ restic -r sftp://user@nas/restic-repo snapshots
+    [...]
+    Remove(<lock/f845632e7c>) returned error, retrying after 615.202403ms: file does not exist
+
+This happens because the Synology SFTP server resolves relative paths
+differently when creating and when removing files. Use an absolute path
+instead. When using the ``sftp://`` URL form, the path is relative unless it
+starts with a second slash after the host name:
+
+::
+
+    $ restic -r sftp://user@nas//restic-repo snapshots
+
 Why does restic perform so poorly on Windows?
 ---------------------------------------------
 
