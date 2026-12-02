@@ -3,6 +3,7 @@ package repository
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"iter"
@@ -49,9 +50,8 @@ type Repository struct {
 	packerCount int
 
 	allocEnc sync.Once
-	allocDec sync.Once
 	enc      *zstd.Encoder
-	dec      *zstd.Decoder
+	decPool  sync.Pool
 
 	zeroChunkOnce sync.Once
 	zeroChunkID   restic.ID
@@ -297,8 +297,11 @@ func (r *Repository) loadBlob(ctx context.Context, blobs []*pack.PackedBlob, buf
 			continue
 		}
 
-		it := newPackBlobIterator(blob.PackID(), newByteReader(buf), blob.Blob.Offset, pack.Blobs{blob.Blob}, r.key, r.getZstdDecoder())
+		dec := r.getZstdDecoder()
+		it := newPackBlobIterator(blob.PackID(), newByteReader(buf), blob.Blob.Offset, pack.Blobs{blob.Blob}, r.key, dec)
 		pbv, err := it.Next()
+		// pbv.Plaintext is owned by the iterator, not by the decoder
+		r.putZstdDecoder(dec)
 
 		if err == nil {
 			err = pbv.Err
@@ -361,23 +364,60 @@ func (r *Repository) getZstdEncoder() *zstd.Encoder {
 	return r.enc
 }
 
-func (r *Repository) getZstdDecoder() *zstd.Decoder {
-	r.allocDec.Do(func() {
-		opts := []zstd.DOption{
-			// Use all available cores.
-			zstd.WithDecoderConcurrency(0),
-			// Limit the maximum decompressed memory. Set to a very high,
-			// conservative value.
-			zstd.WithDecoderMaxMemory(16 * 1024 * 1024 * 1024),
-		}
+// newZstdDecoder returns a decoder for decompressing one stream at a time.
+func newZstdDecoder() *zstd.Decoder {
+	opts := []zstd.DOption{
+		// Decode on the calling goroutine. The callers already process
+		// several blobs in parallel, and a decoder without goroutines of its
+		// own can be dropped by the pool without being closed.
+		zstd.WithDecoderConcurrency(1),
+		zstd.WithDecoderMaxMemory(zstdMaxDecodedSize),
+	}
 
-		dec, err := zstd.NewReader(nil, opts...)
-		if err != nil {
-			panic(err)
+	dec, err := zstd.NewReader(nil, opts...)
+	if err != nil {
+		panic(err)
+	}
+	return dec
+}
+
+// getZstdDecoder returns a decoder that the caller has for itself until it
+// hands it back using putZstdDecoder.
+func (r *Repository) getZstdDecoder() *zstd.Decoder {
+	if dec, ok := r.decPool.Get().(*zstd.Decoder); ok {
+		return dec
+	}
+	return newZstdDecoder()
+}
+
+func (r *Repository) putZstdDecoder(dec *zstd.Decoder) {
+	// drop the reference to the input of the last stream
+	_ = dec.Reset(nil)
+	r.decPool.Put(dec)
+}
+
+// zstdMaxDecodedSize limits the memory used for decompression. Set to a very
+// high, conservative value.
+const zstdMaxDecodedSize = 16 * 1024 * 1024 * 1024
+
+// zstdDecode decompresses src into dst[:0], which is reallocated if it is too
+// small.
+func zstdDecode(dec *zstd.Decoder, src []byte, dst []byte) ([]byte, error) {
+	if err := dec.Reset(bytes.NewReader(src)); err != nil {
+		return dst[:0], err
+	}
+	buf := bytes.NewBuffer(dst[:0])
+	// EncodeAll stores the decompressed size in the frame header. Use it to
+	// allocate the buffer only once.
+	var header zstd.Header
+	if err := header.Decode(src); err == nil && header.HasFCS {
+		if header.FrameContentSize > zstdMaxDecodedSize {
+			return dst[:0], zstd.ErrDecoderSizeExceeded
 		}
-		r.dec = dec
-	})
-	return r.dec
+		buf.Grow(int(header.FrameContentSize))
+	}
+	_, err := dec.WriteTo(buf)
+	return buf.Bytes(), err
 }
 
 // saveAndEncrypt encrypts data and stores it to the backend as type t. If data
@@ -445,15 +485,22 @@ func (r *Repository) verifyCiphertext(buf []byte, uncompressedLength int, id res
 	if err != nil {
 		return fmt.Errorf("decryption failed: %w", err)
 	}
+	hash := sha256.New()
 	if uncompressedLength != 0 {
-		// DecodeAll will allocate a slice if it is not large enough since it
-		// knows the decompressed size (because we're using EncodeAll)
-		plaintext, err = r.getZstdDecoder().DecodeAll(plaintext, nil)
+		// Hash the blob while it decompresses. That way no second copy of
+		// the uncompressed blob is necessary.
+		dec := r.getZstdDecoder()
+		defer r.putZstdDecoder(dec)
+		if err = dec.Reset(bytes.NewReader(plaintext)); err == nil {
+			_, err = dec.WriteTo(hash)
+		}
 		if err != nil {
 			return fmt.Errorf("decompression failed: %w", err)
 		}
+	} else {
+		_, _ = hash.Write(plaintext)
 	}
-	if !restic.Hash(plaintext).Equal(id) {
+	if !bytes.Equal(hash.Sum(nil), id[:]) {
 		return errors.New("hash mismatch")
 	}
 
@@ -491,7 +538,9 @@ func (r *Repository) decompressUnpacked(p []byte) ([]byte, error) {
 		return nil, errors.New("not supported encoding format")
 	}
 
-	return r.getZstdDecoder().DecodeAll(p[1:], nil)
+	dec := r.getZstdDecoder()
+	defer r.putZstdDecoder(dec)
+	return zstdDecode(dec, p[1:], nil)
 }
 
 // SaveUnpacked encrypts data and stores it in the backend. Returned is the
@@ -1131,7 +1180,9 @@ func (r *Repository) blobsInPack(packID restic.ID, handles []restic.BlobHandle) 
 }
 
 func (r *Repository) loadBlobsFromPack(ctx context.Context, packID restic.ID, blobs pack.Blobs, handleBlobFn func(blob restic.BlobHandle, buf []byte, err error) error) error {
-	return streamPack(ctx, r.be.Load, r.LoadBlob, r.getZstdDecoder(), r.key, packID, blobs, handleBlobFn)
+	dec := r.getZstdDecoder()
+	defer r.putZstdDecoder(dec)
+	return streamPack(ctx, r.be.Load, r.LoadBlob, dec, r.key, packID, blobs, handleBlobFn)
 }
 
 func streamPack(ctx context.Context, beLoad backendLoadFn, loadBlobFn loadBlobFn, dec *zstd.Decoder, key *crypto.Key, packID restic.ID, blobs pack.Blobs, handleBlobFn func(blob restic.BlobHandle, buf []byte, err error) error) error {
@@ -1357,9 +1408,7 @@ func (b *packBlobIterator) Next() (packBlobValue, error) {
 		err = fmt.Errorf("decrypting blob %v from pack %v failed: %w", h, b.packID.String(), err)
 	}
 	if err == nil && entry.IsCompressed() {
-		// DecodeAll will allocate a slice if it is not large enough since it
-		// knows the decompressed size (because we're using EncodeAll)
-		b.decode, err = b.dec.DecodeAll(plaintext, b.decode[:0])
+		b.decode, err = zstdDecode(b.dec, plaintext, b.decode)
 		plaintext = b.decode
 		if err != nil {
 			err = fmt.Errorf("decompressing blob %v from pack %v failed: %w", h, b.packID.String(), err)
