@@ -195,9 +195,8 @@ directory in the new snapshot exactly once, compared to the parent snapshot
   metadata differs. A directory counts as changed if anything inside it changed.
 * ``unmodified``: the item is the same as in the parent snapshot.
 
-So ``unmodified`` is the opposite of ``new`` and ``changed`` taken together, not
-of ``changed`` alone. If there is no parent snapshot, for example on the first
-backup, every item is ``new``, and both other counts are zero.
+If there is no parent snapshot, for example on the first backup, every item is
+``new``, and both other counts are zero.
 
 File change detection
 *********************
