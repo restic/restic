@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/bits"
 	"strconv"
 	"strings"
@@ -134,31 +135,6 @@ func displayRuneWidth(r rune) int {
 	}
 }
 
-// Quote lines with funny characters in them, meaning control chars, newlines,
-// tabs, anything else non-printable and invalid UTF-8.
-//
-// This is intended to produce a string that does not mess up the terminal
-// rather than produce an unambiguous quoted string.
-func Quote(line string) string {
-	for _, r := range line {
-		// The replacement character usually means the input is not UTF-8.
-		if r == unicode.ReplacementChar || !unicode.IsPrint(r) {
-			return strconv.Quote(line)
-		}
-	}
-	return line
-}
-
-// QuoteSlice quotes elements that contain terminal control characters.
-// Elements that are already safe to print are left unchanged.
-func QuoteSlice(vals []string) []string {
-	out := make([]string, len(vals))
-	for i, v := range vals {
-		out[i] = Quote(v)
-	}
-	return out
-}
-
 // EscapeControls replaces terminal control characters with escape sequences.
 // Newlines and tabs are preserved so multi-line messages keep their layout.
 // Runes use JSON-compatible \uXXXX (and UTF-16 surrogate pair) escapes
@@ -188,6 +164,33 @@ func EscapeControls(s string) string {
 		i += size
 	}
 	return b.String()
+}
+
+// EscapeWriter escapes terminal control characters in each Write and directly
+// forwards the result. Each Write must be a complete UTF-8 chunk. A trailing
+// partial rune is escaped as an invalid byte and is not held for a later Write.
+func EscapeWriter(w io.Writer) io.Writer {
+	return escapeWriter{w: w}
+}
+
+type escapeWriter struct {
+	w io.Writer
+}
+
+func (e escapeWriter) Write(p []byte) (int, error) {
+	escaped := EscapeControls(string(p))
+	if escaped == string(p) {
+		return e.w.Write(p)
+	}
+
+	n, err := e.w.Write([]byte(escaped))
+	if n == len(escaped) {
+		return len(p), err
+	}
+	if err == nil {
+		err = io.ErrShortWrite
+	}
+	return 0, err
 }
 
 func hasTerminalControl(s string) bool {

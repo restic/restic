@@ -160,6 +160,26 @@ foo        2018-08-19 22:22:22  xxx  other  /home/user/other
 		{
 			func(t testing.TB) *Table {
 				table := New()
+				table.AddColumn("host", "{{quote .Host}}")
+				table.AddColumn("tags", `{{join (quote .Tags) "\n"}}`)
+				row := &struct {
+					Host string
+					Tags []string
+				}{"host\nname", []string{"ok", "a\nb"}}
+				table.AddRow(row)
+				return table
+			},
+			`
+host          tags
+--------------------
+"host\nname"  ok
+              "a\nb"
+--------------------
+`,
+		},
+		{
+			func(t testing.TB) *Table {
+				table := New()
 				table.AddColumn("host", "{{.Host}}")
 				table.AddColumn("tags", `{{join .Tags "\n"}}`)
 				table.AddRow(struct {

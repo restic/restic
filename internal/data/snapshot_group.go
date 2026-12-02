@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/restic/restic/internal/ui"
+	"github.com/restic/restic/internal/ui/quote"
 )
 
 type SnapshotGroupByOptions struct {
@@ -71,13 +71,13 @@ type SnapshotGroupKey struct {
 func (s *SnapshotGroupKey) String() string {
 	var parts []string
 	if s.Hostname != "" {
-		parts = append(parts, fmt.Sprintf("host %v", ui.Quote(s.Hostname)))
+		parts = append(parts, fmt.Sprintf("host %v", quote.String(s.Hostname)))
 	}
 	if len(s.Paths) != 0 {
-		parts = append(parts, fmt.Sprintf("path %v", ui.QuoteSlice(s.Paths)))
+		parts = append(parts, fmt.Sprintf("path %v", quote.Slice(s.Paths)))
 	}
 	if len(s.Tags) != 0 {
-		parts = append(parts, fmt.Sprintf("tags %v", ui.QuoteSlice(s.Tags)))
+		parts = append(parts, fmt.Sprintf("tags %v", quote.Slice(s.Tags)))
 	}
 	return strings.Join(parts, ", ")
 }

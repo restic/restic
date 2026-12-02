@@ -9,6 +9,7 @@ import (
 	"github.com/restic/restic/internal/restic"
 	"github.com/restic/restic/internal/ui"
 	"github.com/restic/restic/internal/ui/progress"
+	"github.com/restic/restic/internal/ui/quote"
 )
 
 // textProgress reports progress for the `backup` command.
@@ -90,7 +91,7 @@ func (b *textProgress) Error(_ string, err error) error {
 // CompleteItem is the status callback function for the archiver when a
 // file/dir has been saved successfully.
 func (b *textProgress) CompleteItem(messageType, item string, s archiver.ItemStats, d time.Duration) {
-	item = ui.Quote(item)
+	item = quote.String(item)
 
 	switch messageType {
 	case "dir new":
@@ -160,5 +161,5 @@ func (b *textProgress) Finish(id restic.ID, summary *archiver.Summary, dryRun bo
 }
 
 func (b *textProgress) ExcludedItem(path string) {
-	b.VV("excluded %s", ui.Quote(path))
+	b.VV("excluded %s", quote.String(path))
 }

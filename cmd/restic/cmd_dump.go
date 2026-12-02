@@ -15,6 +15,7 @@ import (
 	"github.com/restic/restic/internal/restic"
 	"github.com/restic/restic/internal/ui"
 	"github.com/restic/restic/internal/ui/progress"
+	"github.com/restic/restic/internal/ui/quote"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -209,7 +210,7 @@ func runDump(ctx context.Context, opts DumpOptions, gopts global.Options, args [
 	totalErrors := 0
 	d.Error = func(nodePath string, err error) {
 		totalErrors++
-		printer.E("ignoring error for %s: %s\n", ui.Quote(nodePath), err)
+		printer.E("ignoring error for %s: %s\n", quote.String(nodePath), err)
 	}
 	err = printFromTree(ctx, tree, repo, "/", splittedPath, d, canWriteArchiveFunc)
 	if err != nil {

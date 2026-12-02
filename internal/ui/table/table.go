@@ -2,11 +2,13 @@ package table
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"strings"
 	"text/template"
 
 	"github.com/restic/restic/internal/ui"
+	"github.com/restic/restic/internal/ui/quote"
 )
 
 // Table contains data for a table to be printed.
@@ -23,8 +25,23 @@ type Table struct {
 	PrintFooter    func(io.Writer, string) error
 }
 
+// quoteField quotes the value a template passes in: a string or a string slice.
+func quoteField(v any) (any, error) {
+	switch x := v.(type) {
+	case string:
+		return quote.String(x), nil
+	case []string:
+		return quote.Slice(x), nil
+	default:
+		return nil, fmt.Errorf("quote: unsupported type %T", v)
+	}
+}
+
 var funcmap = template.FuncMap{
 	"join": strings.Join,
+	// quote is applied by the template to the fields it names.
+	// Do not walk the row value to find strings.
+	"quote": quoteField,
 }
 
 // New initializes a new Table
