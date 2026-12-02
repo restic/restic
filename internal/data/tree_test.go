@@ -245,7 +245,7 @@ func BenchmarkBuildTree(b *testing.B) {
 	nodes := make([]data.Node, size)
 	for i := range nodes {
 		// Archiver.SaveTree inputs in sorted order, so do that here too.
-		nodes[i].Name = strconv.Itoa(i)
+		nodes[i].Name = fmt.Sprintf("%03d", i)
 	}
 
 	b.ResetTimer()

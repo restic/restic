@@ -302,7 +302,9 @@ func (builder *TreeJSONBuilder) AddNode(node *Node) error {
 	}
 	builder.lastName = node.Name
 
-	val, err := json.Marshal(node)
+	// Call MarshalJSON directly: json.Marshal would only validate and copy its
+	// output, which is already compact.
+	val, err := node.MarshalJSON()
 	if err != nil {
 		return err
 	}
