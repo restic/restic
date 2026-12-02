@@ -16,6 +16,7 @@ import (
 )
 
 func testRunDiffOutput(t testing.TB, gopts global.Options, firstSnapshotID string, secondSnapshotID string) (string, error) {
+	t.Helper()
 	buf, err := withCaptureStdout(t, gopts, func(ctx context.Context, gopts global.Options) error {
 		opts := DiffOptions{
 			ShowMetadata: false,
@@ -23,6 +24,19 @@ func testRunDiffOutput(t testing.TB, gopts global.Options, firstSnapshotID strin
 		return runDiff(ctx, opts, gopts, []string{firstSnapshotID, secondSnapshotID}, gopts.Term)
 	})
 	return buf.String(), err
+}
+
+func testRunDiffSetsMayFail(t testing.TB, gopts global.Options, setA []string, setB []string) ([]byte, error) {
+	t.Helper()
+	gopts.JSON = true
+	buf, err := withCaptureStdout(t, gopts, func(ctx context.Context, gopts global.Options) error {
+		opts := DiffOptions{
+			setASlice: setA,
+			setBSlice: setB,
+		}
+		return runDiff(ctx, opts, gopts, nil, gopts.Term)
+	})
+	return buf.Bytes(), err
 }
 
 func copyFile(dst string, src string) error {
@@ -191,4 +205,70 @@ func TestDiffJSON(t *testing.T) {
 		stat.Removed.Files == 1 && stat.Removed.Dirs == 2 && stat.Removed.DataBlobs == 1 &&
 		stat.ChangedFiles == 1, "unexpected statistics")
 	rtest.Assert(t, stat.SourceSnapshot == firstSnapshotID && stat.TargetSnapshot == secondSnapshotID, "unexpected snapshot ids")
+}
+
+func TestDiffSetsJSON(t *testing.T) {
+	env, cleanup := withTestEnvironment(t)
+	defer cleanup()
+
+	testSetupBackupData(t, env)
+	opts := BackupOptions{}
+
+	buf, err := testRunDiffSetsMayFail(t, env.gopts,
+		nil, []string{"deadbeef"})
+	rtest.Assert(t, err != nil, "expected parameter error")
+	rtest.Assert(t, strings.Contains(err.Error(), "set-b-snapshots cannot be used"),
+		"expected set B snapshot error message")
+
+	testRunBackup(t, "", []string{filepath.Join(env.testdata, "0", "0", "9", "1")}, opts, env.gopts)
+	list := testListSnapshotsSort(t, env.gopts, 1)
+	snapshotID1 := list[0].String()
+
+	testRunBackup(t, "", []string{filepath.Join(env.testdata, "0", "0", "9", "2")}, opts, env.gopts)
+	list = testListSnapshotsSort(t, env.gopts, 2)
+	snapshotID2 := list[1].String()
+
+	testRunBackup(t, "", []string{filepath.Join(env.testdata, "0", "0", "9", "3")}, opts, env.gopts)
+	list = testListSnapshotsSort(t, env.gopts, 3)
+	snapshotID3 := list[2].String()
+
+	testRunBackup(t, "", []string{filepath.Join(env.testdata, "0", "0", "9", "4")}, opts, env.gopts)
+	list = testListSnapshotsSort(t, env.gopts, 4)
+	snapshotID4 := list[3].String()
+
+	testRunBackup(t, "", []string{filepath.Join(env.testdata, "0", "0", "9", "5")}, opts, env.gopts)
+	list = testListSnapshotsSort(t, env.gopts, 5)
+	snapshotID5 := list[4].String()
+
+	// this is a trivial test, but we need to extract some numbers
+	// Common.DataSizeCompressed and check Common.DataCount == 1
+	// also check Percentages.CommonPercent == 100.0 and Percentages.ExclusiveAPercent == 0.0
+	buf, err = testRunDiffSetsMayFail(t, env.gopts,
+		[]string{snapshotID3},
+		[]string{snapshotID3})
+	rtest.OK(t, err)
+
+	v := outputJSON{}
+	rtest.OK(t, json.Unmarshal(buf, &v))
+
+	dataSize3 := v.Common.DataSizeCompressed
+	rtest.Assert(t, 1 == v.Common.DataCount, "expected common.data_count==1")
+	rtest.Assert(t, 100.0 == v.Percentages.CommonPercent,
+		"expected common percentage to be 100.0, but got %v", v.Percentages.CommonPercent)
+	rtest.Assert(t, 0.0 == v.Percentages.ExclusiveAPercent,
+		"expected exclusive A percentage to be 0.0, but got %v", v.Percentages.ExclusiveAPercent)
+	rtest.Assert(t, 0.0 == v.Percentages.ExclusiveBPercent,
+		"expected exclusive B to be 0.0, but got %v", v.Percentages.ExclusiveBPercent)
+
+	buf, err = testRunDiffSetsMayFail(t, env.gopts,
+		[]string{snapshotID1, snapshotID2, snapshotID3},
+		[]string{snapshotID3, snapshotID4, snapshotID5})
+	rtest.OK(t, err)
+
+	rtest.OK(t, json.Unmarshal(buf, &v))
+	rtest.Assert(t, 1 == v.Common.DataCount,
+		"expected common.data_count==1, but got %v", v.Common.DataCount)
+	rtest.Assert(t, dataSize3 == v.Common.DataSizeCompressed,
+		"expecteCommon.DataCountd size to be equal, but exp=%v, actual=%v",
+		dataSize3, v.Common.DataSizeCompressed)
 }
