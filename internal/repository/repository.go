@@ -1080,7 +1080,9 @@ func (r *Repository) saveBlob(ctx context.Context, t restic.BlobType, buf *resti
 }
 
 func (r *Repository) saveBlobAsync(ctx context.Context, t restic.BlobType, buf *restic.BlobBuffer, id restic.ID, storeDuplicate bool, cb func(newID restic.ID, known bool, size int, err error)) {
+	r.blobSaver.Add(1)
 	r.mainWg.Go(func() error {
+		defer r.blobSaver.Done()
 		if ctx.Err() != nil {
 			// fail fast if the context is cancelled
 			buf.Release()
