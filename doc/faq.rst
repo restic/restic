@@ -218,10 +218,13 @@ Creating new repository on a Synology NAS via sftp fails
 --------------------------------------------------------
 
 For using restic with a Synology NAS via sftp, please make sure that the
-specified path is absolute, it must start with a slash (``/``).
+specified path is absolute, it must start with a slash (``/``). Synology NAS
+expose a different directory structure via sftp than on the device itself, and
+resolve relative paths inconsistently. A wrong path can show up in different
+ways, for example:
 
-Sometimes creating a new restic repository on a Synology NAS via sftp fails
-with an error similar to the following:
+Creating a new repository fails, although you can log into the NAS via SSH and
+see that the directory structure is there:
 
 ::
 
@@ -229,23 +232,29 @@ with an error similar to the following:
     create backend at sftp:user@nas:/volume1/restic-repo/ failed:
         mkdirAll(/volume1/restic-repo/index): unable to create directories: [...]
 
-Although you can log into the NAS via SSH and see that the directory structure
-is there.
+Restic fails to remove its lock files at the end of an operation and retries
+until it gives up, although the lock file exists and can be removed with an
+sftp client:
 
-The reason for this behavior is that apparently Synology NAS expose a different
-directory structure via sftp, so the path that needs to be specified is
-different than the directory structure on the device and maybe even as exposed
-via other protocols.
+::
 
+    $ restic -r sftp://user@nas/restic-repo snapshots
+    [...]
+    Remove(<lock/f845632e7c>) returned error, retrying after 615.202403ms: file does not exist
 
-Try removing the ``/volume1`` prefix in your paths. If this does not work, use
-sftp and ls to explore the SFTP file system hierarchy on your NAS.
+To fix this, use an absolute path as exposed via sftp, which may differ from
+the directory structure on the device and maybe even as exposed via other
+protocols. Try removing the ``/volume1`` prefix in your paths. If this does not
+work, use sftp and ls to explore the SFTP file system hierarchy on your NAS.
+When using the ``sftp://`` URL form, the path is relative unless it starts with
+a second slash after the host name.
 
 The following may work:
 
 ::
 
     $ restic -r sftp:user@nas:/restic-repo init
+    $ restic -r sftp://user@nas//restic-repo snapshots
 
 Why does restic perform so poorly on Windows?
 ---------------------------------------------
