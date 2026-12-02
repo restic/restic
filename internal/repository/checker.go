@@ -299,11 +299,8 @@ func (c *Checker) ReadPacks(ctx context.Context, filter func(packs map[restic.ID
 	for range workerCount {
 		g.Go(func() error {
 			bufRd := bufio.NewReaderSize(nil, maxStreamBufferSize)
-			dec, err := zstd.NewReader(nil)
-			if err != nil {
-				panic(err)
-			}
-			defer dec.Close()
+			dec := c.repo.getZstdDecoder()
+			defer c.repo.putZstdDecoder(dec)
 			for {
 				var ps checkTask
 				var ok bool

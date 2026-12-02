@@ -196,11 +196,7 @@ func TestStreamPack(t *testing.T) {
 }
 
 func testStreamPack(t *testing.T, version uint) {
-	dec, err := zstd.NewReader(nil)
-	if err != nil {
-		panic(dec)
-	}
-	defer dec.Close()
+	dec := newZstdDecoder()
 
 	// always use the same key for deterministic output
 	key := testKey(t)
@@ -508,11 +504,7 @@ func testKey(t *testing.T) crypto.Key {
 }
 
 func TestStreamPackFallback(t *testing.T) {
-	dec, err := zstd.NewReader(nil)
-	if err != nil {
-		panic(dec)
-	}
-	defer dec.Close()
+	dec := newZstdDecoder()
 
 	test := func(t *testing.T, failLoad bool) {
 		key := testKey(t)
@@ -621,4 +613,54 @@ func TestLoadUnpackedShortData(t *testing.T) {
 	_, err = repo.LoadUnpacked(context.TODO(), restic.ConfigFile, restic.ID{})
 	rtest.Assert(t, err != nil && strings.Contains(err.Error(), "too short"),
 		"expected a 'too short' error, got %v", err)
+}
+
+// TestBlobVerificationLarge checks the verification of a blob that is far
+// larger than the window of the decoder, such as the tree of a huge directory.
+func TestBlobVerificationLarge(t *testing.T) {
+	repo := TestRepository(t)
+
+	plaintext := bytes.Repeat([]byte(`{"name":"some-file-name.jpg","type":"file"},`), 400_000)
+	id := restic.Hash(plaintext)
+	compressed := repo.getZstdEncoder().EncodeAll(plaintext, nil)
+
+	verify := func(compressed []byte, id restic.ID) error {
+		nonce := crypto.NewRandomNonce()
+		ciphertext := repo.Key().Seal(append([]byte{}, nonce...), nonce, compressed, nil)
+		return repo.verifyCiphertext(ciphertext, len(plaintext), id)
+	}
+
+	rtest.OK(t, verify(compressed, id))
+
+	damaged := append([]byte{}, compressed...)
+	damaged[len(damaged)/2] ^= 0x40
+	for name, test := range map[string]struct {
+		compressed []byte
+		id         restic.ID
+	}{
+		"wrong id":       {compressed, restic.Hash(plaintext[1:])},
+		"flipped bit":    {damaged, id},
+		"truncated":      {compressed[:len(compressed)/2], id},
+		"not compressed": {plaintext, id},
+	} {
+		rtest.Assert(t, verify(test.compressed, test.id) != nil, "%v: damage was not detected", name)
+	}
+}
+
+// A decoder returns to the pool no matter how its last stream ended, thus it
+// must still work after a broken stream.
+func TestZstdDecodeAfterError(t *testing.T) {
+	repo := TestRepository(t)
+	plaintext := rtest.Random(23, 300_000)
+	compressed := repo.getZstdEncoder().EncodeAll(plaintext, nil)
+
+	dec := newZstdDecoder()
+	for i := 0; i < 3; i++ {
+		_, err := zstdDecode(dec, compressed[:len(compressed)/2], nil)
+		rtest.Assert(t, err != nil, "truncated input was not detected")
+
+		buf, err := zstdDecode(dec, compressed, nil)
+		rtest.OK(t, err)
+		rtest.Assert(t, bytes.Equal(plaintext, buf), "wrong data returned")
+	}
 }
