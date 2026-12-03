@@ -886,18 +886,32 @@ func (r *Repository) SearchKey(ctx context.Context, password string, maxKeys int
 		return err
 	}
 
+	return r.UseKey(ctx, key.master, key.ID())
+}
+
+// MasterKey represents a decrypted repository master key.
+type MasterKey = crypto.Key
+
+// UseKey configures the repository with an already decrypted master key and
+// key ID, then loads and parses the repository config.
+func (r *Repository) UseKey(ctx context.Context, master *MasterKey, keyID restic.ID) error {
+	if master == nil || !master.Valid() {
+		return errors.New("master key is invalid")
+	}
+
 	oldKey := r.key
 	oldKeyID := r.keyID
 
-	r.key = key.master
-	r.keyID = key.ID()
+	keyCopy := *master
+	r.key = &keyCopy
+	r.keyID = keyID
 	cfg, err := restic.LoadConfig(ctx, r)
 	if err != nil {
 		r.key = oldKey
 		r.keyID = oldKeyID
 
 		if err == crypto.ErrUnauthenticated {
-			return fmt.Errorf("config or key %v is damaged: %w", key.ID(), err)
+			return fmt.Errorf("config or key %v is damaged: %w", keyID, err)
 		}
 		return fmt.Errorf("config cannot be loaded: %w", err)
 	}
@@ -976,7 +990,7 @@ func (r *Repository) init(ctx context.Context, password string, cfg restic.Confi
 }
 
 // Key returns the current master key.
-func (r *Repository) Key() *crypto.Key {
+func (r *Repository) Key() *MasterKey {
 	return r.key
 }
 

@@ -606,3 +606,38 @@ func TestSaveBlobAsyncErrorHandling(t *testing.T) {
 	rtest.Assert(t, errors.Is(err, context.Canceled), "expected context canceled error, got %v", err)
 	rtest.Assert(t, callbackCalled.Load(), "callback was not called")
 }
+
+func TestUseKey(t *testing.T) {
+	ctx := context.Background()
+	repo, _, be := repository.TestRepositoryWithVersion(t, 2)
+	origKey := repo.Key()
+	origKeyID := repo.KeyID()
+
+	repo2, err := repository.New(be, repository.Options{})
+	rtest.OK(t, err)
+
+	err = repo2.UseKey(ctx, origKey, origKeyID)
+	rtest.OK(t, err)
+	rtest.Equals(t, repo.Config().ID, repo2.Config().ID)
+	rtest.Equals(t, origKeyID, repo2.KeyID())
+	rtest.Assert(t, repo2.Key() != origKey, "expected UseKey to copy the master key")
+	rtest.Equals(t, *origKey, *repo2.Key())
+
+	savedByte := origKey.EncryptionKey[0]
+	origKey.EncryptionKey[0] ^= 0xff
+	rtest.Equals(t, savedByte, repo2.Key().EncryptionKey[0])
+	origKey.EncryptionKey[0] = savedByte
+
+	wrongKey := crypto.NewRandomKey()
+	wrongKeyID := restic.TestParseID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	err = repo2.UseKey(ctx, wrongKey, wrongKeyID)
+	rtest.Assert(t, errors.Is(err, crypto.ErrUnauthenticated), "expected ErrUnauthenticated, got %v", err)
+	rtest.Equals(t, origKeyID, repo2.KeyID())
+	rtest.Equals(t, *origKey, *repo2.Key())
+
+	err = repo2.UseKey(ctx, nil, origKeyID)
+	rtest.Assert(t, err != nil, "expected error for nil master key")
+
+	err = repo2.UseKey(ctx, &crypto.Key{}, origKeyID)
+	rtest.Assert(t, err != nil, "expected error for zero master key")
+}
