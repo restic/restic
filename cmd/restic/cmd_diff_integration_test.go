@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -24,6 +25,15 @@ func testRunDiffOutput(t testing.TB, gopts global.Options, firstSnapshotID strin
 		return runDiff(ctx, opts, gopts, []string{firstSnapshotID, secondSnapshotID}, gopts.Term)
 	})
 	return buf.String(), err
+}
+
+func testRunDiffOutputWithOpts(t testing.TB, opts DiffOptions, gopts global.Options, hostA string, hostB string,
+) (*bytes.Buffer, error) {
+	t.Helper()
+	buf, err := withCaptureStdout(t, gopts, func(ctx context.Context, gopts global.Options) error {
+		return runDiff(ctx, opts, gopts, []string{hostA, hostB}, gopts.Term)
+	})
+	return buf, err
 }
 
 func testRunDiffSetsMayFail(t testing.TB, gopts global.Options, setA []string, setB []string) ([]byte, error) {
@@ -103,7 +113,7 @@ func setupDiffRepo(t *testing.T) (*testEnvironment, func(), string, string) {
 
 	rtest.OK(t, os.Mkdir(testdir, 0755))
 	rtest.OK(t, os.Mkdir(subtestdir, 0755))
-	rtest.OK(t, appendRandomData(testfile, 256*1024))
+	rtest.OK(t, appendRandomData(testfile, 250*1024))
 
 	moddir := filepath.Join(datadir, "moddir")
 	submoddir := filepath.Join(moddir, "submoddir")
@@ -117,6 +127,7 @@ func setupDiffRepo(t *testing.T) (*testEnvironment, func(), string, string) {
 
 	snapshots := make(map[string]struct{})
 	opts := BackupOptions{}
+	// first backup
 	testRunBackup(t, "", []string{datadir}, opts, env.gopts)
 	snapshots, firstSnapshotID := lastSnapshot(snapshots, loadSnapshotMap(t, env.gopts))
 
@@ -126,6 +137,7 @@ func setupDiffRepo(t *testing.T) (*testEnvironment, func(), string, string) {
 	rtest.OK(t, appendRandomData(modfile+"2", 256*1024))
 	rtest.OK(t, os.Mkdir(modfile+"4", 0755))
 
+	// second backup
 	testRunBackup(t, "", []string{datadir}, opts, env.gopts)
 	_, secondSnapshotID := lastSnapshot(snapshots, loadSnapshotMap(t, env.gopts))
 
@@ -214,7 +226,7 @@ func TestDiffSetsJSON(t *testing.T) {
 	testSetupBackupData(t, env)
 	opts := BackupOptions{}
 
-	buf, err := testRunDiffSetsMayFail(t, env.gopts,
+	_, err := testRunDiffSetsMayFail(t, env.gopts,
 		nil, []string{"deadbeef"})
 	rtest.Assert(t, err != nil, "expected parameter error")
 	rtest.Assert(t, strings.Contains(err.Error(), "set-b-snapshots cannot be used"),
@@ -243,7 +255,7 @@ func TestDiffSetsJSON(t *testing.T) {
 	// this is a trivial test, but we need to extract some numbers
 	// Common.DataSizeCompressed and check Common.DataCount == 1
 	// also check Percentages.CommonPercent == 100.0 and Percentages.ExclusiveAPercent == 0.0
-	buf, err = testRunDiffSetsMayFail(t, env.gopts,
+	buf, err := testRunDiffSetsMayFail(t, env.gopts,
 		[]string{snapshotID3},
 		[]string{snapshotID3})
 	rtest.OK(t, err)
@@ -252,12 +264,12 @@ func TestDiffSetsJSON(t *testing.T) {
 	rtest.OK(t, json.Unmarshal(buf, &v))
 
 	dataSize3 := v.Common.DataSizeCompressed
-	rtest.Assert(t, 1 == v.Common.DataCount, "expected common.data_count==1")
-	rtest.Assert(t, 100.0 == v.Percentages.CommonPercent,
+	rtest.Assert(t, v.Common.DataCount == 1, "expected common.data_count==1")
+	rtest.Assert(t, v.Percentages.CommonPercent == 100.0,
 		"expected common percentage to be 100.0, but got %v", v.Percentages.CommonPercent)
-	rtest.Assert(t, 0.0 == v.Percentages.ExclusiveAPercent,
+	rtest.Assert(t, v.Percentages.ExclusiveAPercent == 0.0,
 		"expected exclusive A percentage to be 0.0, but got %v", v.Percentages.ExclusiveAPercent)
-	rtest.Assert(t, 0.0 == v.Percentages.ExclusiveBPercent,
+	rtest.Assert(t, v.Percentages.ExclusiveBPercent == 0.0,
 		"expected exclusive B to be 0.0, but got %v", v.Percentages.ExclusiveBPercent)
 
 	buf, err = testRunDiffSetsMayFail(t, env.gopts,
@@ -266,9 +278,55 @@ func TestDiffSetsJSON(t *testing.T) {
 	rtest.OK(t, err)
 
 	rtest.OK(t, json.Unmarshal(buf, &v))
-	rtest.Assert(t, 1 == v.Common.DataCount,
+	rtest.Assert(t, v.Common.DataCount == 1,
 		"expected common.data_count==1, but got %v", v.Common.DataCount)
 	rtest.Assert(t, dataSize3 == v.Common.DataSizeCompressed,
 		"expecteCommon.DataCountd size to be equal, but exp=%v, actual=%v",
 		dataSize3, v.Common.DataSizeCompressed)
+}
+
+func TestDiffHostsJSON(t *testing.T) {
+	env, cleanup, firstSnapshotID, secondSnapshotID := setupDiffRepo(t)
+	defer cleanup()
+
+	// rename both hosts, since the default seems to be ""
+	optsRewrite := RewriteOptions{
+		Metadata: snapshotMetadataArgs{
+			Hostname: "end-of-universe",
+		},
+		Forget: true,
+	}
+	rtest.OK(t, testRunRewriteWithOpts(t, optsRewrite, env.gopts, []string{firstSnapshotID}))
+
+	optsRewrite = RewriteOptions{
+		Metadata: snapshotMetadataArgs{
+			Hostname: "Douglas-Adams",
+		},
+		Forget: true,
+	}
+	rtest.OK(t, testRunRewriteWithOpts(t, optsRewrite, env.gopts, []string{secondSnapshotID}))
+
+	// extract hostnames from first and second snapshot
+	snapshotIDs := testListSnapshots(t, env.gopts, 2)
+	hostnameA := testLoadSnapshot(t, env.gopts, snapshotIDs[0]).Hostname
+	hostnameB := testLoadSnapshot(t, env.gopts, snapshotIDs[1]).Hostname
+
+	env.gopts.Quiet = false
+	env.gopts.JSON = true
+	optsDiff := DiffOptions{
+		diffHosts: true,
+	}
+	// the only file which has not changed between the two snapshots is
+	// "testdir/testfile", which 250KiB long, it is also called "moddir/submoddir/modfile"
+	output, err := testRunDiffOutputWithOpts(t, optsDiff, env.gopts, hostnameA, hostnameB)
+	rtest.OK(t, err)
+
+	// get hold of JSON output
+	statsDiffHosts := outputJSON{}
+	rtest.OK(t, json.Unmarshal(output.Bytes(), &statsDiffHosts))
+
+	rtest.Assert(t, statsDiffHosts.MessageType == "set_differences", "expected `set_differences`, got %q",
+		statsDiffHosts.MessageType)
+	rtest.Assert(t, statsDiffHosts.Common.DataCount == 1,
+		"expected one shared blob, got %d", statsDiffHosts.Common.DataCount)
 }

@@ -68,12 +68,16 @@ type DiffOptions struct {
 	ShowMetadata bool
 	setASlice    []string
 	setBSlice    []string
+	diffHosts    bool
+	data.SnapshotFilter
 }
 
 func (opts *DiffOptions) AddFlags(f *pflag.FlagSet) {
 	f.BoolVar(&opts.ShowMetadata, "metadata", false, "print changes in metadata")
 	f.StringSliceVarP(&opts.setASlice, "set-a-snapshot", "A", []string{}, "use for snapshot set A comparison")
 	f.StringSliceVarP(&opts.setBSlice, "set-b-snapshot", "B", []string{}, "use for snapshot set B comparison")
+	f.BoolVar(&opts.diffHosts, "diff-hosts", false, "show differences between 2 hosts in repository")
+	initMultiSnapshotFilter(f, &opts.SnapshotFilter, false)
 }
 
 func loadSnapshot(ctx context.Context, be restic.Lister, repo restic.LoaderUnpacked, desc string) (*data.Snapshot, string, error) {
@@ -381,6 +385,7 @@ type setInfo struct {
 }
 
 type outputJSON struct {
+	MessageType string      `json:"message_type"` // "set_differences"
 	ASnapshots  []restic.ID `json:"a_snapshots"`
 	BSnapshots  []restic.ID `json:"b_snapshots"`
 	ASet        setInfo     `json:"a_set"`
@@ -533,7 +538,12 @@ func calculateSummary(
 	ASet, BSet restic.AssociatedBlobSet,
 ) (summary outputJSON, err error) {
 
-	summary = outputJSON{ASnapshots: ASnapshots, BSnapshots: BSnapshots}
+	summary = outputJSON{
+		MessageType: "set_differences",
+		ASnapshots:  ASnapshots,
+		BSnapshots:  BSnapshots,
+	}
+
 	err = calcStats(ASet, repo, &summary.ASet)
 	if err != nil {
 		return summary, err
@@ -598,7 +608,62 @@ func printStats(summary outputJSON, printer restic.Printer) {
 	printer.P("size(B ∖ A) / size(B)     %4.1f%% - %% of B is unique to it", r.UniqueBPercent)
 }
 
-func runSetDifferences(ctx context.Context, opts DiffOptions, gopts global.Options, term ui.Terminal) error {
+// runHostDiff: compare two different host snapshots in the same repository and
+// find commonality and differences. Only data blobs are checked for commonality.
+// No attempt is made to translate the common data blobs back to pathnames.
+func hostData(
+	ctx context.Context,
+	opts DiffOptions,
+	repo restic.Repository,
+	be restic.Lister,
+	leftHost string,
+	rightHost string,
+) (restic.IDs, restic.IDs, restic.IDs, restic.IDs, error) {
+
+	treesLeft, snapshotsLeft, err := gatherHostData(ctx, repo, leftHost, opts, be)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	treesRight, snapshotsRight, err := gatherHostData(ctx, repo, rightHost, opts, be)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+
+	return treesLeft, treesRight, snapshotsLeft, snapshotsRight, nil
+}
+
+func gatherHostData(
+	ctx context.Context,
+	repo restic.Repository,
+	hostname string,
+	opts DiffOptions,
+	be restic.Lister,
+) (restic.IDs, restic.IDs, error) {
+
+	hostFilter := &data.SnapshotFilter{
+		Hosts: []string{hostname},
+		Tags:  opts.SnapshotFilter.Tags,
+		Paths: opts.SnapshotFilter.Paths,
+	}
+
+	trees := restic.IDs{}
+	snapshots := restic.IDs{}
+	err := hostFilter.FindAll(ctx, be, repo, nil, func(_ string, sn *data.Snapshot, err error) error {
+		if err != nil {
+			return err
+		}
+		trees = append(trees, *sn.Tree)
+		snapshots = append(snapshots, *sn.ID())
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return trees, snapshots, nil
+}
+
+func runSetDifferences(ctx context.Context, opts DiffOptions, gopts global.Options, args []string, term ui.Terminal) error {
 	printer := progress.NewTerminalPrinter(gopts.JSON, gopts.Verbosity, term)
 
 	ctx, repo, unlock, err := openWithReadLock(ctx, gopts, gopts.NoLock, printer)
@@ -625,47 +690,55 @@ func runSetDifferences(ctx context.Context, opts DiffOptions, gopts global.Optio
 	BTrees := restic.IDs{}
 	ASnapshots := restic.IDs{}
 	BSnapshots := restic.IDs{}
+	if len(opts.setASlice) > 0 {
+		// run through opts.setASlice, gather tree roots
+		err = emptyFilter.FindAll(ctx, be, repo, opts.setASlice, func(_ string, sn *data.Snapshot, err error) error {
+			if err != nil {
+				return err
+			}
 
-	// run through opts.setASlice, gather tree roots
-	err = emptyFilter.FindAll(ctx, be, repo, opts.setASlice, func(_ string, sn *data.Snapshot, err error) error {
+			ATrees = append(ATrees, *sn.Tree)
+			ASet.Insert(*sn.ID())
+			ASnapshots = append(ASnapshots, *sn.ID())
+			return nil
+		})
 		if err != nil {
 			return err
 		}
 
-		ATrees = append(ATrees, *sn.Tree)
-		ASet.Insert(*sn.ID())
-		ASnapshots = append(ASnapshots, *sn.ID())
-		return nil
-	})
-	if err != nil {
-		return err
+		if len(opts.setBSlice) > 0 {
+			err = emptyFilter.FindAll(ctx, be, repo, opts.setBSlice, func(_ string, sn *data.Snapshot, err error) error {
+				if err != nil {
+					return err
+				}
+
+				BTrees = append(BTrees, *sn.Tree)
+				BSnapshots = append(BSnapshots, *sn.ID())
+				return nil
+			})
+		} else {
+			err = data.ForAllSnapshots(ctx, be, repo, ASet, func(_ restic.ID, sn *data.Snapshot, err error) error {
+				if err != nil {
+					return err
+				}
+
+				BTrees = append(BTrees, *sn.Tree)
+				BSnapshots = append(BSnapshots, *sn.ID())
+				return nil
+			})
+		}
+		if err != nil {
+			return err
+		}
+	} else if opts.diffHosts {
+		if len(args) != 2 {
+			return errors.Fatalf("specify two host names")
+		}
+		ATrees, BTrees, ASnapshots, BSnapshots, err = hostData(ctx, opts, repo, be, args[0], args[1])
+		if err != nil {
+			return err
+		}
 	}
-
-	if len(opts.setBSlice) > 0 {
-		err = emptyFilter.FindAll(ctx, be, repo, opts.setBSlice, func(_ string, sn *data.Snapshot, err error) error {
-			if err != nil {
-				return err
-			}
-
-			BTrees = append(BTrees, *sn.Tree)
-			BSnapshots = append(BSnapshots, *sn.ID())
-			return nil
-		})
-	} else {
-		err = data.ForAllSnapshots(ctx, be, repo, ASet, func(_ restic.ID, sn *data.Snapshot, err error) error {
-			if err != nil {
-				return err
-			}
-
-			BTrees = append(BTrees, *sn.Tree)
-			BSnapshots = append(BSnapshots, *sn.ID())
-			return nil
-		})
-	}
-	if err != nil {
-		return err
-	}
-
 	// gather used blobs for sets "A" and "B"
 	// 'blobsASet' and 'blobsBSet' need to me materialized, since membership tests
 	// are executed
@@ -703,8 +776,8 @@ func runSetDifferences(ctx context.Context, opts DiffOptions, gopts global.Optio
 func runDiff(ctx context.Context, opts DiffOptions, gopts global.Options, args []string, term ui.Terminal) error {
 	if len(opts.setASlice) == 0 && len(opts.setBSlice) > 0 {
 		return errors.Fatalf("set-b-snapshots cannot be used unless set-a-snapshots is used")
-	} else if len(opts.setASlice) > 0 {
-		return runSetDifferences(ctx, opts, gopts, term)
+	} else if len(opts.setASlice) > 0 || opts.diffHosts {
+		return runSetDifferences(ctx, opts, gopts, args, term)
 	}
 
 	if len(args) != 2 {
