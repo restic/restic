@@ -214,7 +214,7 @@ func TestDiffSetsJSON(t *testing.T) {
 	testSetupBackupData(t, env)
 	opts := BackupOptions{}
 
-	buf, err := testRunDiffSetsMayFail(t, env.gopts,
+	_, err := testRunDiffSetsMayFail(t, env.gopts,
 		nil, []string{"deadbeef"})
 	rtest.Assert(t, err != nil, "expected parameter error")
 	rtest.Assert(t, strings.Contains(err.Error(), "set-b-snapshots cannot be used"),
@@ -243,7 +243,7 @@ func TestDiffSetsJSON(t *testing.T) {
 	// this is a trivial test, but we need to extract some numbers
 	// Common.DataSizeCompressed and check Common.DataCount == 1
 	// also check Percentages.CommonPercent == 100.0 and Percentages.ExclusiveAPercent == 0.0
-	buf, err = testRunDiffSetsMayFail(t, env.gopts,
+	buf, err := testRunDiffSetsMayFail(t, env.gopts,
 		[]string{snapshotID3},
 		[]string{snapshotID3})
 	rtest.OK(t, err)
@@ -252,12 +252,12 @@ func TestDiffSetsJSON(t *testing.T) {
 	rtest.OK(t, json.Unmarshal(buf, &v))
 
 	dataSize3 := v.Common.DataSizeCompressed
-	rtest.Assert(t, 1 == v.Common.DataCount, "expected common.data_count==1")
-	rtest.Assert(t, 100.0 == v.Percentages.CommonPercent,
+	rtest.Assert(t, v.Common.DataCount == 1, "expected common.data_count==1")
+	rtest.Assert(t, v.Percentages.CommonPercent == 100.0,
 		"expected common percentage to be 100.0, but got %v", v.Percentages.CommonPercent)
-	rtest.Assert(t, 0.0 == v.Percentages.ExclusiveAPercent,
+	rtest.Assert(t, v.Percentages.ExclusiveAPercent == 0.0,
 		"expected exclusive A percentage to be 0.0, but got %v", v.Percentages.ExclusiveAPercent)
-	rtest.Assert(t, 0.0 == v.Percentages.ExclusiveBPercent,
+	rtest.Assert(t, v.Percentages.ExclusiveBPercent == 0.0,
 		"expected exclusive B to be 0.0, but got %v", v.Percentages.ExclusiveBPercent)
 
 	buf, err = testRunDiffSetsMayFail(t, env.gopts,
@@ -266,7 +266,7 @@ func TestDiffSetsJSON(t *testing.T) {
 	rtest.OK(t, err)
 
 	rtest.OK(t, json.Unmarshal(buf, &v))
-	rtest.Assert(t, 1 == v.Common.DataCount,
+	rtest.Assert(t, v.Common.DataCount == 1,
 		"expected common.data_count==1, but got %v", v.Common.DataCount)
 	rtest.Assert(t, dataSize3 == v.Common.DataSizeCompressed,
 		"expecteCommon.DataCountd size to be equal, but exp=%v, actual=%v",

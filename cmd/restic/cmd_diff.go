@@ -605,16 +605,20 @@ func printStats(summary outputJSON, printer restic.Printer) {
 // runHostDiff: compare two different host snapshots in the same repository and
 // find commonality and differences. Only data blobs are checked for commonality.
 // No attempt is made to translate the common data blobs back to pathnames.
-func hostData(ctx context.Context, opts DiffOptions, gopts global.Options,
-	repo restic.Repository, be restic.Lister,
-	leftHost string, rightHost string, printer restic.Printer,
+func hostData(
+	ctx context.Context,
+	opts DiffOptions,
+	repo restic.Repository,
+	be restic.Lister,
+	leftHost string,
+	rightHost string,
 ) (restic.IDs, restic.IDs, restic.IDs, restic.IDs, error) {
 
-	treesLeft, snapshotsLeft, err := gatherHostData(ctx, repo, leftHost, opts, printer, be)
+	treesLeft, snapshotsLeft, err := gatherHostData(ctx, repo, leftHost, opts, be)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	treesRight, snapshotsRight, err := gatherHostData(ctx, repo, rightHost, opts, printer, be)
+	treesRight, snapshotsRight, err := gatherHostData(ctx, repo, rightHost, opts, be)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
@@ -622,10 +626,13 @@ func hostData(ctx context.Context, opts DiffOptions, gopts global.Options,
 	return treesLeft, treesRight, snapshotsLeft, snapshotsRight, nil
 }
 
-func gatherHostData(ctx context.Context, repo restic.Repository, hostname string,
-	opts DiffOptions, printer restic.Printer, be restic.Lister,
+func gatherHostData(
+	ctx context.Context,
+	repo restic.Repository,
+	hostname string,
+	opts DiffOptions,
+	be restic.Lister,
 ) (restic.IDs, restic.IDs, error) {
-
 
 	hostFilter := &data.SnapshotFilter{
 		Hosts: []string{hostname},
@@ -673,10 +680,10 @@ func runSetDifferences(ctx context.Context, opts DiffOptions, gopts global.Optio
 	emptyFilter := &data.SnapshotFilter{}
 	ASet := restic.NewIDSet()
 
-		ATrees := restic.IDs{}
-		BTrees := restic.IDs{}
-		ASnapshots := restic.IDs{}
-		BSnapshots := restic.IDs{}
+	ATrees := restic.IDs{}
+	BTrees := restic.IDs{}
+	ASnapshots := restic.IDs{}
+	BSnapshots := restic.IDs{}
 	if len(opts.setASlice) > 0 {
 		// run through opts.setASlice, gather tree roots
 		err = emptyFilter.FindAll(ctx, be, repo, opts.setASlice, func(_ string, sn *data.Snapshot, err error) error {
@@ -718,7 +725,13 @@ func runSetDifferences(ctx context.Context, opts DiffOptions, gopts global.Optio
 			return err
 		}
 	} else if opts.diffHosts {
-		ATrees, BTrees, ASnapshots, BSnapshots, err = hostData(ctx, opts, gopts, repo, be, args[0], args[1], printer)
+		if len(args) != 2 {
+			return errors.Fatalf("specify two host names")
+		}
+		ATrees, BTrees, ASnapshots, BSnapshots, err = hostData(ctx, opts, repo, be, args[0], args[1])
+		if err != nil {
+			return err
+		}
 	}
 	// gather used blobs for sets "A" and "B"
 	// 'blobsASet' and 'blobsBSet' need to me materialized, since membership tests
