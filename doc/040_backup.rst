@@ -866,6 +866,13 @@ for the backup operation you are about to perform. This is a realistic
 assumption for many cloud providers, but may not be true when backing up
 to local disks.
 
+Rebuilding a compressed archive can change much of its byte stream even if
+only one file inside the archive changed. When fewer chunks match the previous
+snapshot, the new snapshot can add more data to the repository. If you can
+recreate the archive, backing up its source files directly lets restic reuse
+more unchanged data. Repositories in format version 2 also compress the data
+that restic stores.
+
 Should you run out of space during the middle of a backup, there will be
 some additional data in the repository, but the snapshot will never be
 created as it would only be written at the very (successful) end of
