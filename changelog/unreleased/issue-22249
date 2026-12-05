@@ -1,0 +1,9 @@
+Bugfix: Close the repository backend when `check` finishes
+
+`restic check` could leave an SSH subprocess running after the command
+returned. Restic now closes the backend after releasing the repository lock.
+If the SFTP subprocess does not exit after it receives EOF, restic terminates
+it after the shutdown timeout.
+
+https://github.com/restic/restic/issues/22249
+https://github.com/restic/restic/pull/22250
