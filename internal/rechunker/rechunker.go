@@ -3,7 +3,6 @@ package rechunker
 import (
 	"context"
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"runtime"
 	"slices"
@@ -212,7 +211,6 @@ func (rc *Rechunker) Rechunk(ctx context.Context, srcRepo, dstRepo restic.Reposi
 	numDownloaders := numWorkers
 	debug.Log("srcRepo.Connections(): %v", srcRepo.Connections())
 
-	var errs []error
 	wg, ctx := errgroup.WithContext(ctx)
 
 	// set up srcRepo's cache
@@ -236,39 +234,34 @@ func (rc *Rechunker) Rechunk(ctx context.Context, srcRepo, dstRepo restic.Reposi
 
 	// run rechunk workers
 	bufferPool := NewBufferPool(3 * (numWorkers + 1))
-	err := dstRepo.WithBlobUploader(ctx, func(ctx context.Context, uploader restic.BlobSaverWithAsync) error {
-		debug.Log("Starting uploader")
-		defer debug.Log("Closing uploader")
+	wg.Go(func() error {
+		defer cache.Close()
 
-		workerCfg := WorkerConfig{
-			Pol: rc.cfg.Pol,
+		return dstRepo.WithBlobUploader(ctx, func(ctx context.Context, uploader restic.BlobSaverWithAsync) error {
+			debug.Log("Starting uploader")
+			defer debug.Log("Closing uploader")
 
-			Downloader: downloader,
-			Uploader:   uploader,
-			BufferPool: bufferPool,
+			workerCfg := WorkerConfig{
+				Pol: rc.cfg.Pol,
 
-			NewCursor:    scheduler.newCursor,
-			UpdateCursor: scheduler.updateCursor,
-		}
+				Downloader: downloader,
+				Uploader:   uploader,
+				BufferPool: bufferPool,
 
-		wg, ctx := errgroup.WithContext(ctx)
-		rc.runWorkers(ctx, wg, numWorkers, workerCfg, scheduler.Next, p)
-		rc.runWorkers(ctx, wg, 1, workerCfg, scheduler.NextPriority, p)
+				NewCursor:    scheduler.newCursor,
+				UpdateCursor: scheduler.updateCursor,
+			}
 
-		return wg.Wait()
+			wg, ctx := errgroup.WithContext(ctx)
+			rc.runWorkers(ctx, wg, numWorkers, workerCfg, scheduler.Next, p)
+			rc.runWorkers(ctx, wg, 1, workerCfg, scheduler.NextPriority, p)
+
+			return wg.Wait()
+		})
 	})
-	if err != nil {
-		errs = append(errs, err)
-	}
 
-	cache.Close()
-
-	if err = wg.Wait(); err != nil {
-		errs = append(errs, err)
-	}
-
-	if errs != nil {
-		return errors.Join(errs...)
+	if err := wg.Wait(); err != nil {
+		return err
 	}
 
 	debugPrintRechunkReport(rc)
