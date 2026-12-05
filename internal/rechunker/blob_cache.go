@@ -19,9 +19,9 @@ type BlobCache struct {
 
 	free, size int
 
-	waitingPacks   restic.IDSet                // set of packs waiting for download
-	queuedBlobs map[restic.ID]chan struct{} // blob ready event channel; open by requestDownload(), closed by downloaders
-	downloadCh chan restic.ID              // pack download request channel; produced by requestDownload(), consumed by downloaders
+	waitingPacks restic.IDSet                // set of packs waiting for download
+	queuedBlobs  map[restic.ID]chan struct{} // blob ready event channel; open by requestDownload(), closed by downloaders
+	downloadCh   chan restic.ID              // pack download request channel; produced by requestDownload(), consumed by downloaders
 
 	changeStream chan BlobCacheChangeStream
 
@@ -40,12 +40,12 @@ type BlobCacheConfig struct {
 	repo PackLoader
 	idx  Index
 
-	enableChangeStream bool
+	enableChangeStream     bool
 	changeStreamBufferSize int
 }
 
 type BlobCacheChangeStream struct {
-	blobsReady restic.IDs
+	blobsReady   restic.IDs
 	blobsEvicted restic.IDs
 }
 
@@ -63,9 +63,9 @@ func NewBlobCache(ctx context.Context, wg *errgroup.Group, cfg BlobCacheConfig) 
 		size: cfg.size,
 		free: cfg.size,
 
-		waitingPacks:   restic.NewIDSet(),
-		queuedBlobs: map[restic.ID]chan struct{}{},
-		downloadCh: make(chan restic.ID),
+		waitingPacks: restic.NewIDSet(),
+		queuedBlobs:  map[restic.ID]chan struct{}{},
+		downloadCh:   make(chan restic.ID),
 
 		ignored: restic.NewIDSet(),
 
@@ -133,8 +133,10 @@ func (c *BlobCache) startDownloaders(ctx context.Context, numDownloaders int,
 			case packID = <-c.downloadCh:
 			}
 
-			// filter out ignored blobs
-			c.mu.RLock()
+			// determine which blobs to download,
+			// ensure those blobs are queued,
+			// and pop the pack from the waiting set
+			c.mu.Lock()
 			var filtered []restic.Blob
 			for _, blob := range c.idx.PackToBlobs(packID) {
 				ignored := c.ignored.Has(blob.ID)
@@ -143,7 +145,14 @@ func (c *BlobCache) startDownloaders(ctx context.Context, numDownloaders int,
 					filtered = append(filtered, blob)
 				}
 			}
-			c.mu.RUnlock()
+
+			for _, blob := range filtered {
+				if _, ok := c.queuedBlobs[blob.ID]; !ok {
+					c.queuedBlobs[blob.ID] = make(chan struct{})
+				}
+			}
+			delete(c.waitingPacks, packID)
+			c.mu.Unlock()
 
 			// skip if no blobs to download
 			if len(filtered) == 0 {
@@ -157,12 +166,10 @@ func (c *BlobCache) startDownloaders(ctx context.Context, numDownloaders int,
 				return err
 			}
 
-			// pop the pack from the waitlist,
 			// store downloaded blobs to the cache,
 			// and notify that blobs are ready
 			var ready, evicted restic.IDs
 			c.mu.Lock()
-			delete(c.waitingPacks, packID)
 			for id, data := range blobs {
 				size := cap(data) + overhead
 				for size > c.free { // evict old blobs if there is not enough free space
@@ -191,7 +198,7 @@ func (c *BlobCache) startDownloaders(ctx context.Context, numDownloaders int,
 
 			if c.changeStream != nil {
 				change := BlobCacheChangeStream{
-					blobsReady: ready,
+					blobsReady:   ready,
 					blobsEvicted: evicted,
 				}
 				select {
@@ -290,20 +297,22 @@ func (c *BlobCache) requestPackDownload(ctx context.Context, id restic.ID) error
 		return fmt.Errorf("unknown blob: %v", id.Str())
 	}
 
+	var isFollower, queued bool
 	c.mu.Lock()
+	// if the blob is already queued, it is likely that the pack is being downloaded
+	if _, queued = c.queuedBlobs[id]; !queued {
+		c.queuedBlobs[id] = make(chan struct{})
+	}
 	// the first one to request a pack (leader) has responsibility to initiate the pack download;
 	// others (follower) wait until their requested blobs are ready in the cache
-	isFollower := c.waitingPacks.Has(packID)
-	if !isFollower {
+	isFollower = c.waitingPacks.Has(packID)
+	if !queued && !isFollower {
 		// leader does the job (1): mark the pack in the waiting set
 		c.waitingPacks.Insert(packID)
 	}
-	if _, queued := c.queuedBlobs[id]; !queued {
-		c.queuedBlobs[id] = make(chan struct{})
-	}
 	c.mu.Unlock()
 
-	if isFollower { // follower has nothing to do
+	if isFollower || queued { // follower has nothing to do
 		return nil
 	}
 
@@ -316,7 +325,7 @@ func (c *BlobCache) requestPackDownload(ctx context.Context, id restic.ID) error
 	}
 }
 
-func (c *BlobCache) ChangeStream() (<-chan BlobCacheChangeStream) {
+func (c *BlobCache) ChangeStream() <-chan BlobCacheChangeStream {
 	return c.changeStream
 }
 

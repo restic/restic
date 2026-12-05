@@ -19,7 +19,7 @@ type Scheduler struct {
 	priorityCh <-chan *ChunkedFile
 
 	cacheChangeStream <-chan BlobCacheChangeStream
-	ignoreBlobsCB func(ids restic.IDs)
+	ignoreBlobsCB     func(ids restic.IDs)
 
 	regularList  []*ChunkedFile
 	priorityList []*ChunkedFile
