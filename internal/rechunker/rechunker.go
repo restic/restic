@@ -229,9 +229,10 @@ func (rc *Rechunker) Rechunk(ctx context.Context, srcRepo, dstRepo restic.Reposi
 
 	// register cache.Ignore as scheduler's obsolete blob callback for early cache eviction
 	_ = scheduler.SetIgnoreBlobsCallback(cache.Ignore)
-
+	// register cache.CloseChangeStream as scheduler's finish callback
+	_ = scheduler.SetFinishCallback(cache.CloseChangeStream)
 	// register cache's change stream to scheduler for priority files decision
-	_ = scheduler.SetCacheChangeStream(ctx, wg, cache.ChangeStream())
+	_ = scheduler.SetCacheChangeStream(ctx, wg, cache.GetChangeStream())
 
 	// run rechunk workers
 	bufferPool := NewBufferPool(3 * (numWorkers + 1))

@@ -20,6 +20,7 @@ type Scheduler struct {
 
 	cacheChangeStream <-chan BlobCacheChangeStream
 	ignoreBlobsCB     func(ids restic.IDs)
+	finishCB          func()
 
 	regularList  []*ChunkedFile
 	priorityList []*ChunkedFile
@@ -61,10 +62,10 @@ func NewScheduler(ctx context.Context, wg *errgroup.Group, files []*ChunkedFile,
 	}
 
 	if usePriority {
-		s.createRegularCh(ctx, wg, visited)
-		s.createPriorityCh(ctx, wg, visited)
+		s.startRegularCh(ctx, wg, visited)
+		s.startPriorityCh(ctx, wg, visited)
 	} else {
-		s.createRegularCh(ctx, wg, nil)
+		s.startRegularCh(ctx, wg, nil)
 	}
 
 	return s
@@ -131,10 +132,15 @@ func (s *Scheduler) popPriority() []*ChunkedFile {
 	return l
 }
 
-func (s *Scheduler) createRegularCh(ctx context.Context, wg *errgroup.Group, visited func(id restic.ID) bool) {
+func (s *Scheduler) startRegularCh(ctx context.Context, wg *errgroup.Group, visited func(id restic.ID) bool) {
 	debug.Log("Running scheduler for regular channel")
 	ch := make(chan *ChunkedFile)
 	wg.Go(func() error {
+		defer func() {
+			if s.finishCB != nil {
+				s.finishCB()
+			}
+		}()
 		defer close(s.done)
 		defer close(ch)
 
@@ -157,7 +163,7 @@ func (s *Scheduler) createRegularCh(ctx context.Context, wg *errgroup.Group, vis
 	s.regularCh = ch
 }
 
-func (s *Scheduler) createPriorityCh(ctx context.Context, wg *errgroup.Group, visited func(id restic.ID) bool) {
+func (s *Scheduler) startPriorityCh(ctx context.Context, wg *errgroup.Group, visited func(id restic.ID) bool) {
 	debug.Log("Running scheduler for priority channel")
 	ch := make(chan *ChunkedFile)
 	wg.Go(func() error {
@@ -298,10 +304,17 @@ func (s *Scheduler) SetIgnoreBlobsCallback(cb func(restic.IDs)) error {
 		return fmt.Errorf("ignore blobs callback is already set")
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	s.ignoreBlobsCB = cb
+
+	return nil
+}
+
+func (s *Scheduler) SetFinishCallback(cb func()) error {
+	if s.finishCB != nil {
+		return fmt.Errorf("finish callback is already set")
+	}
+
+	s.finishCB = cb
 
 	return nil
 }

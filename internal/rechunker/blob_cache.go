@@ -23,14 +23,17 @@ type BlobCache struct {
 	queuedBlobs  map[restic.ID]chan struct{} // blob ready event channel; open by requestDownload(), closed by downloaders
 	downloadCh   chan restic.ID              // pack download request channel; produced by requestDownload(), consumed by downloaders
 
-	changeStream chan BlobCacheChangeStream
+	changeStream       chan BlobCacheChangeStream
+	changeStreamDone   chan struct{}
+	changeStreamClosed bool
 
 	ignored restic.IDSet // set of ignored blobs; blobs in this set are excluded from download
 
 	wg *errgroup.Group
 
-	done chan struct{}
-	once sync.Once
+	closed bool
+	done   chan struct{}
+	once   sync.Once
 }
 
 type BlobCacheConfig struct {
@@ -76,6 +79,7 @@ func NewBlobCache(ctx context.Context, wg *errgroup.Group, cfg BlobCacheConfig) 
 
 	if cfg.enableChangeStream {
 		c.changeStream = make(chan BlobCacheChangeStream, cfg.changeStreamBufferSize)
+		c.changeStreamDone = make(chan struct{})
 	}
 
 	lru, err := simplelru.NewLRU(cfg.size, func(_ restic.ID, v []byte) {
@@ -204,6 +208,7 @@ func (c *BlobCache) startDownloaders(ctx context.Context, numDownloaders int,
 				select {
 				case <-ctx.Done():
 					return ctx.Err()
+				case <-c.changeStreamDone:
 				case c.changeStream <- change:
 				}
 			}
@@ -325,8 +330,17 @@ func (c *BlobCache) requestPackDownload(ctx context.Context, id restic.ID) error
 	}
 }
 
-func (c *BlobCache) ChangeStream() <-chan BlobCacheChangeStream {
+func (c *BlobCache) GetChangeStream() <-chan BlobCacheChangeStream {
 	return c.changeStream
+}
+
+func (c *BlobCache) CloseChangeStream() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.changeStreamClosed && c.changeStream != nil {
+		c.changeStreamClosed = true
+		close(c.changeStreamDone)
+	}
 }
 
 func (c *BlobCache) Ignore(ids restic.IDs) {
@@ -348,9 +362,12 @@ func (c *BlobCache) Close() {
 		return
 	}
 
-	c.once.Do(func() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.closed {
+		c.closed = true
 		close(c.done)
-	})
+	}
 }
 
 type BlobLoaderWithCache struct {
