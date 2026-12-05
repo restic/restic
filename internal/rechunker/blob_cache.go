@@ -19,9 +19,11 @@ type BlobCache struct {
 
 	free, size int
 
-	waitList   restic.IDSet                // set of packs waiting for download
-	inProgress map[restic.ID]chan struct{} // blob ready event channel; open by requestDownload(), closed by downloaders
+	waitingPacks   restic.IDSet                // set of packs waiting for download
+	queuedBlobs map[restic.ID]chan struct{} // blob ready event channel; open by requestDownload(), closed by downloaders
 	downloadCh chan restic.ID              // pack download request channel; produced by requestDownload(), consumed by downloaders
+
+	changeStream chan BlobCacheChangeStream
 
 	ignored restic.IDSet // set of ignored blobs; blobs in this set are excluded from download
 
@@ -38,8 +40,13 @@ type BlobCacheConfig struct {
 	repo PackLoader
 	idx  Index
 
-	onReady func(blobIDs restic.IDs) // callback on blob ready
-	onEvict func(blobIDs restic.IDs) // callback on blob eviction
+	enableChangeStream bool
+	changeStreamBufferSize int
+}
+
+type BlobCacheChangeStream struct {
+	blobsReady restic.IDs
+	blobsEvicted restic.IDs
 }
 
 const overhead = len(restic.ID{}) + 64
@@ -56,8 +63,8 @@ func NewBlobCache(ctx context.Context, wg *errgroup.Group, cfg BlobCacheConfig) 
 		size: cfg.size,
 		free: cfg.size,
 
-		waitList:   restic.NewIDSet(),
-		inProgress: map[restic.ID]chan struct{}{},
+		waitingPacks:   restic.NewIDSet(),
+		queuedBlobs: map[restic.ID]chan struct{}{},
 		downloadCh: make(chan restic.ID),
 
 		ignored: restic.NewIDSet(),
@@ -65,6 +72,10 @@ func NewBlobCache(ctx context.Context, wg *errgroup.Group, cfg BlobCacheConfig) 
 		wg: wg,
 
 		done: make(chan struct{}),
+	}
+
+	if cfg.enableChangeStream {
+		c.changeStream = make(chan BlobCacheChangeStream, cfg.changeStreamBufferSize)
 	}
 
 	lru, err := simplelru.NewLRU(cfg.size, func(_ restic.ID, v []byte) {
@@ -76,7 +87,7 @@ func NewBlobCache(ctx context.Context, wg *errgroup.Group, cfg BlobCacheConfig) 
 	c.c = lru
 
 	download := createDownloadFn(ctx, cfg.repo)
-	c.startDownloaders(ctx, cfg.numDownloaders, download, cfg.onReady, cfg.onEvict)
+	c.startDownloaders(ctx, cfg.numDownloaders, download)
 
 	return c
 }
@@ -106,7 +117,7 @@ func createDownloadFn(ctx context.Context, repo PackLoader) downloadFn {
 }
 
 func (c *BlobCache) startDownloaders(ctx context.Context, numDownloaders int,
-	download downloadFn, onReady, onEvict func(blobIDs restic.IDs)) {
+	download downloadFn) {
 	downloader := func() error {
 		debug.Log("Starting blob cache downloader")
 		defer debug.Log("Stopping blob cache downloader")
@@ -151,7 +162,7 @@ func (c *BlobCache) startDownloaders(ctx context.Context, numDownloaders int,
 			// and notify that blobs are ready
 			var ready, evicted restic.IDs
 			c.mu.Lock()
-			delete(c.waitList, packID)
+			delete(c.waitingPacks, packID)
 			for id, data := range blobs {
 				size := cap(data) + overhead
 				for size > c.free { // evict old blobs if there is not enough free space
@@ -165,28 +176,30 @@ func (c *BlobCache) startDownloaders(ctx context.Context, numDownloaders int,
 				}
 				c.c.Add(id, data)
 				c.free -= size
-				if _, ok := c.inProgress[id]; ok {
-					close(c.inProgress[id])
-					delete(c.inProgress, id)
+				if _, ok := c.queuedBlobs[id]; ok {
+					close(c.queuedBlobs[id])
+					delete(c.queuedBlobs, id)
 				}
 				ready = append(ready, id)
 			}
 			currentCacheUsage := c.size - c.free // for debug logging
 			c.mu.Unlock()
 
-			// execute callbacks
-			if len(evicted) > 0 {
-				if onEvict != nil {
-					onEvict(evicted)
-				}
-				debug.Log("%v blobs are evicted.", len(evicted))
-			}
-			if onReady != nil {
-				onReady(ready)
-			}
-
+			debug.Log("%v blobs are evicted.", len(evicted))
 			debug.Log("Pack %v loaded. Current cache usage: %v", packID.Str(), currentCacheUsage)
 			debug.Log("Pack %v includes the following blobs: \n%v", packID.Str(), ready.String())
+
+			if c.changeStream != nil {
+				change := BlobCacheChangeStream{
+					blobsReady: ready,
+					blobsEvicted: evicted,
+				}
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case c.changeStream <- change:
+				}
+			}
 
 			// debugStats: track maximum memory usage
 			if debugStats != nil {
@@ -205,7 +218,7 @@ func (c *BlobCache) Get(ctx context.Context, id restic.ID, buf []byte) ([]byte, 
 	blob, ok := c.c.Get(id) // try to retrieve blob, with recency update
 	c.mu.Unlock()
 
-	if ok { // case 1: when blob exists in cache: return that blob immediately
+	if ok { // case 1: cache hit. return that blob immediately
 		if cap(buf) < len(blob) {
 			debug.Log("Allocating new buf, as it has smaller capacity than chunk size.")
 			buf = make([]byte, len(blob))
@@ -218,7 +231,7 @@ func (c *BlobCache) Get(ctx context.Context, id restic.ID, buf []byte) ([]byte, 
 		return buf, nil
 	}
 
-	// case 2: when blob does not exist in cache: return chOut (where downloaded blob will be delievered)
+	// case 2: cache miss. return chOut (where downloaded blob will be delievered)
 	debug.Log("Cache miss. Requesting async get for blob %v", id.Str())
 	chOut := c.asyncGet(ctx, id, buf)
 
@@ -232,7 +245,7 @@ func (c *BlobCache) asyncGet(ctx context.Context, id restic.ID, buf []byte) <-ch
 		for {
 			c.mu.RLock()
 			blob, ready := c.c.Peek(id)
-			finish, inProgress := c.inProgress[id]
+			finish, queued := c.queuedBlobs[id]
 			c.mu.RUnlock()
 
 			if ready { // case A: blob is now ready in the cache
@@ -248,7 +261,7 @@ func (c *BlobCache) asyncGet(ctx context.Context, id restic.ID, buf []byte) <-ch
 				out <- buf
 				return nil
 			}
-			if inProgress { // case B: blob is queued, but not yet ready
+			if queued { // case B: blob is queued, but not yet ready
 				debug.Log("Waiting for blob %v to be ready in the cache.", id.Str())
 				select {
 				case <-ctx.Done():
@@ -261,7 +274,7 @@ func (c *BlobCache) asyncGet(ctx context.Context, id restic.ID, buf []byte) <-ch
 			// case C: blob is not queued
 			// add to the download queue
 			debug.Log("Requesting download of the pack containing blob %v", id.Str())
-			err := c.requestDownload(ctx, id)
+			err := c.requestPackDownload(ctx, id)
 			if err != nil {
 				return err
 			}
@@ -271,34 +284,40 @@ func (c *BlobCache) asyncGet(ctx context.Context, id restic.ID, buf []byte) <-ch
 	return out
 }
 
-func (c *BlobCache) requestDownload(ctx context.Context, id restic.ID) error {
+func (c *BlobCache) requestPackDownload(ctx context.Context, id restic.ID) error {
 	packID := c.idx.BlobToPack(id)
 	if packID.IsNull() {
 		return fmt.Errorf("unknown blob: %v", id.Str())
 	}
 
 	c.mu.Lock()
-	ok := c.waitList.Has(packID)
-	if !ok {
-		// queue pack download
-		c.waitList.Insert(packID)
+	// the first one to request a pack (leader) has responsibility to initiate the pack download;
+	// others (follower) wait until their requested blobs are ready in the cache
+	isFollower := c.waitingPacks.Has(packID)
+	if !isFollower {
+		// leader does the job (1): mark the pack in the waiting set
+		c.waitingPacks.Insert(packID)
 	}
-	if _, inProgress := c.inProgress[id]; !inProgress {
-		c.inProgress[id] = make(chan struct{})
+	if _, queued := c.queuedBlobs[id]; !queued {
+		c.queuedBlobs[id] = make(chan struct{})
 	}
 	c.mu.Unlock()
 
-	if ok { // somebody else has already queued pack download; it will handle download request
+	if isFollower { // follower has nothing to do
 		return nil
 	}
 
-	// send packID to inform the downloader
+	// leader does the job (2): send packID to inform the downloader
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
 	case c.downloadCh <- packID:
 		return nil
 	}
+}
+
+func (c *BlobCache) ChangeStream() (<-chan BlobCacheChangeStream) {
+	return c.changeStream
 }
 
 func (c *BlobCache) Ignore(ids restic.IDs) {

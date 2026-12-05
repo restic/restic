@@ -18,6 +18,8 @@ type Scheduler struct {
 	regularCh  <-chan *ChunkedFile
 	priorityCh <-chan *ChunkedFile
 
+	cacheChangeStream <-chan BlobCacheChangeStream
+
 	regularList  []*ChunkedFile
 	priorityList []*ChunkedFile
 
@@ -37,30 +39,16 @@ type Scheduler struct {
 func NewScheduler(ctx context.Context, wg *errgroup.Group, files []*ChunkedFile, idx Index, usePriority bool) *Scheduler {
 	debug.Log(("Running NewScheduler()"))
 
-	filesContaining, blobsToPrepare, remainingBlobNeeds := createSchedulerState(files)
-
-	if !usePriority {
-		s := &Scheduler{
-			idx:                  idx,
-			regularList:          files,
-			done:                 make(chan struct{}),
-			prefixLookup:         filesContaining,
-			remainingPrefixBlobs: blobsToPrepare,
-			remainingBlobUsage:   remainingBlobNeeds,
-			finishCB:             func() {},
-		}
-		s.createRegularCh(ctx, wg, nil)
-		return s
-	}
+	prefixLookup, numPrefixBlobs, numBlobUsage := createSchedulerIndex(files)
 
 	s := &Scheduler{
 		idx:                  idx,
 		regularList:          files,
 		push:                 make(chan struct{}, 1),
 		done:                 make(chan struct{}),
-		prefixLookup:         filesContaining,
-		remainingPrefixBlobs: blobsToPrepare,
-		remainingBlobUsage:   remainingBlobNeeds,
+		prefixLookup:         prefixLookup,
+		remainingPrefixBlobs: numPrefixBlobs,
+		remainingBlobUsage:   numBlobUsage,
 		finishCB:             func() {},
 	}
 
@@ -76,16 +64,20 @@ func NewScheduler(ctx context.Context, wg *errgroup.Group, files []*ChunkedFile,
 		return visited
 	}
 
-	s.createRegularCh(ctx, wg, visited)
-	s.createPriorityCh(ctx, wg, visited)
+	if usePriority {
+		s.createRegularCh(ctx, wg, visited)
+		s.createPriorityCh(ctx, wg, visited)
+	} else {
+		s.createRegularCh(ctx, wg, nil)
+	}
 
 	return s
 }
 
 const FILE_HEAD_LENGTH = 25
 
-func createSchedulerState(files []*ChunkedFile) (map[restic.ID][]*ChunkedFile, map[restic.ID]int, map[restic.ID]int) {
-	blobUsage := map[restic.ID]int{}
+func createSchedulerIndex(files []*ChunkedFile) (map[restic.ID][]*ChunkedFile, map[restic.ID]int, map[restic.ID]int) {
+	numBlobUsage := map[restic.ID]int{}
 	prefixLookup := map[restic.ID][]*ChunkedFile{}
 	numPrefixBlobs := map[restic.ID]int{}
 
@@ -94,14 +86,14 @@ func createSchedulerState(files []*ChunkedFile) (map[restic.ID][]*ChunkedFile, m
 		prefixSet := restic.NewIDSet(file.IDs[:prefixLen]...)
 		numPrefixBlobs[file.hashval] = len(prefixSet)
 		for _, blob := range file.IDs {
-			blobUsage[blob]++
+			numBlobUsage[blob]++
 		}
 		for b := range prefixSet {
 			prefixLookup[b] = append(prefixLookup[b], file)
 		}
 	}
 
-	return prefixLookup, numPrefixBlobs, blobUsage
+	return prefixLookup, numPrefixBlobs, numBlobUsage
 }
 
 func (s *Scheduler) Next(ctx context.Context) (*ChunkedFile, bool, error) {
@@ -211,7 +203,37 @@ func (s *Scheduler) createPriorityCh(ctx context.Context, wg *errgroup.Group, vi
 	s.priorityCh = ch
 }
 
-func (s *Scheduler) BlobReady(ids restic.IDs) {
+func (s *Scheduler) SetCacheChangeStream(ctx context.Context, wg *errgroup.Group, ch <-chan BlobCacheChangeStream) error {
+	if s.cacheChangeStream != nil {
+		return fmt.Errorf("cache change stream already set")
+	}
+	if ch == nil {
+		return nil
+	}
+	s.cacheChangeStream = ch
+
+	wg.Go(func() error {
+		for {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-s.done:
+				return nil
+			case stream := <-ch:
+				if len(stream.blobsEvicted) > 0 {
+					s.blobsEvicted(stream.blobsEvicted)
+				}
+				if len(stream.blobsReady) > 0 {
+					s.blobsReady(stream.blobsReady)
+				}
+			}
+		}
+	})
+
+	return nil
+}
+
+func (s *Scheduler) blobsReady(ids restic.IDs) {
 	// when a new blob is ready, files containing that blob as their prefix
 	// has their blobsToPrepare decreased by one.
 	// The list of files whose blobs are all prepared is pushed to priority chan.
@@ -253,7 +275,7 @@ func (s *Scheduler) BlobReady(ids restic.IDs) {
 	}
 }
 
-func (s *Scheduler) BlobUnready(ids restic.IDs) {
+func (s *Scheduler) blobsEvicted(ids restic.IDs) {
 	// when a blob is evicted, files containing that blob as their prefix
 	// has their blobsToPrepare increased by one. However, ignore files
 	// once they have reached blobsToPrepare value zero; they are no longer tracked.

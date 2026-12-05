@@ -281,13 +281,13 @@ func (rc *Rechunker) setupCache(ctx context.Context, wg *errgroup.Group, srcRepo
 		repo: srcRepo,
 		idx:  rc.idx,
 
-		onReady: scheduler.BlobReady,
-		onEvict: scheduler.BlobUnready,
+		enableChangeStream: true,
+		changeStreamBufferSize: 1,
 	})
 
 	// register cache.Ignore as scheduler's obsolete blob callback for early cache eviction
 	scheduler.SetIgnoreBlobsCallback(cache.Ignore)
-	scheduler.SetFinishCallback(cache.Close)
+	scheduler.SetCacheChangeStream(ctx, wg, cache.ChangeStream())
 
 	return downloader, cache
 }
