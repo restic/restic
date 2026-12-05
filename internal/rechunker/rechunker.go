@@ -3,6 +3,7 @@ package rechunker
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"runtime"
 	"slices"
@@ -211,18 +212,26 @@ func (rc *Rechunker) Rechunk(ctx context.Context, srcRepo, dstRepo restic.Reposi
 	numDownloaders := numWorkers
 	debug.Log("srcRepo.Connections(): %v", srcRepo.Connections())
 
+	var errs []error
 	wg, ctx := errgroup.WithContext(ctx)
+
+	// set up srcRepo's cache
+	var downloader restic.BlobLoader
+	var cache *BlobCache
+	if rc.cfg.CacheSize > 0 {
+		downloader, cache = rc.setupCache(ctx, wg, srcRepo, numDownloaders)
+	} else {
+		downloader = srcRepo
+	}
 
 	// set up scheduler
 	scheduler := rc.setupScheduler(ctx, wg)
 
-	// set up blob cache
-	var downloader restic.BlobLoader
-	if rc.cfg.CacheSize > 0 {
-		downloader, _ = rc.setupCache(ctx, wg, srcRepo, scheduler, numDownloaders)
-	} else {
-		downloader = srcRepo
-	}
+	// register cache.Ignore as scheduler's obsolete blob callback for early cache eviction
+	_ = scheduler.SetIgnoreBlobsCallback(cache.Ignore)
+
+	// register cache's change stream to scheduler for priority files decision
+	_ = scheduler.SetCacheChangeStream(ctx, wg, cache.ChangeStream())
 
 	// run rechunk workers
 	bufferPool := NewBufferPool(3 * (numWorkers + 1))
@@ -248,7 +257,17 @@ func (rc *Rechunker) Rechunk(ctx context.Context, srcRepo, dstRepo restic.Reposi
 		return wg.Wait()
 	})
 	if err != nil {
-		return err
+		errs = append(errs, err)
+	}
+
+	cache.Close()
+
+	if err = wg.Wait(); err != nil {
+		errs = append(errs, err)
+	}
+
+	if errs != nil {
+		return errors.Join(errs...)
 	}
 
 	debugPrintRechunkReport(rc)
@@ -270,7 +289,7 @@ func (rc *Rechunker) setupScheduler(ctx context.Context, wg *errgroup.Group) (sc
 	return scheduler
 }
 
-func (rc *Rechunker) setupCache(ctx context.Context, wg *errgroup.Group, srcRepo PackLoader, scheduler *Scheduler, numDownloaders int) (downloader restic.BlobLoader, cache *BlobCache) {
+func (rc *Rechunker) setupCache(ctx context.Context, wg *errgroup.Group, srcRepo PackLoader, numDownloaders int) (downloader restic.BlobLoader, cache *BlobCache) {
 	debug.Log("Creating blob cache: cacheSize %v", rc.cfg.CacheSize)
 
 	// wrap srcRepo with cache. Now repo's LoadBlob() method will be transparently mediated by blob cache
@@ -281,13 +300,9 @@ func (rc *Rechunker) setupCache(ctx context.Context, wg *errgroup.Group, srcRepo
 		repo: srcRepo,
 		idx:  rc.idx,
 
-		enableChangeStream: true,
+		enableChangeStream:     true,
 		changeStreamBufferSize: 1,
 	})
-
-	// register cache.Ignore as scheduler's obsolete blob callback for early cache eviction
-	scheduler.SetIgnoreBlobsCallback(cache.Ignore)
-	scheduler.SetCacheChangeStream(ctx, wg, cache.ChangeStream())
 
 	return downloader, cache
 }

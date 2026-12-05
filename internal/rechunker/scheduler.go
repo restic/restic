@@ -19,6 +19,7 @@ type Scheduler struct {
 	priorityCh <-chan *ChunkedFile
 
 	cacheChangeStream <-chan BlobCacheChangeStream
+	ignoreBlobsCB func(ids restic.IDs)
 
 	regularList  []*ChunkedFile
 	priorityList []*ChunkedFile
@@ -27,10 +28,6 @@ type Scheduler struct {
 	remainingPrefixBlobs map[restic.ID]int            // file hashval -> remaining count until all its blobs ready
 
 	remainingBlobUsage map[restic.ID]int // blob ID -> remaining blob usage until the end
-
-	ignoreBlobsCB func(ids restic.IDs)
-
-	finishCB func()
 
 	push chan struct{}
 	done chan struct{}
@@ -49,7 +46,6 @@ func NewScheduler(ctx context.Context, wg *errgroup.Group, files []*ChunkedFile,
 		prefixLookup:         prefixLookup,
 		remainingPrefixBlobs: numPrefixBlobs,
 		remainingBlobUsage:   numBlobUsage,
-		finishCB:             func() {},
 	}
 
 	set := restic.IDSet{}
@@ -139,7 +135,6 @@ func (s *Scheduler) createRegularCh(ctx context.Context, wg *errgroup.Group, vis
 	debug.Log("Running scheduler for regular channel")
 	ch := make(chan *ChunkedFile)
 	wg.Go(func() error {
-		defer s.finishCB()
 		defer close(s.done)
 		defer close(ch)
 
@@ -205,7 +200,7 @@ func (s *Scheduler) createPriorityCh(ctx context.Context, wg *errgroup.Group, vi
 
 func (s *Scheduler) SetCacheChangeStream(ctx context.Context, wg *errgroup.Group, ch <-chan BlobCacheChangeStream) error {
 	if s.cacheChangeStream != nil {
-		return fmt.Errorf("cache change stream already set")
+		return fmt.Errorf("cache change stream is already set")
 	}
 	if ch == nil {
 		return nil
@@ -298,23 +293,17 @@ func (s *Scheduler) blobsEvicted(ids restic.IDs) {
 	s.mu.Unlock()
 }
 
-func (s *Scheduler) SetIgnoreBlobsCallback(cb func(restic.IDs)) {
+func (s *Scheduler) SetIgnoreBlobsCallback(cb func(restic.IDs)) error {
+	if s.ignoreBlobsCB != nil {
+		return fmt.Errorf("ignore blobs callback is already set")
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	s.ignoreBlobsCB = cb
-}
 
-func (s *Scheduler) SetFinishCallback(cb func()) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if cb == nil {
-		s.finishCB = func() {}
-		return
-	}
-
-	s.finishCB = cb
+	return nil
 }
 
 func (s *Scheduler) newCursor(blobs restic.IDs) cursor {
