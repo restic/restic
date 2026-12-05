@@ -1,0 +1,5 @@
+Bugfix: `key passwd` now prints the new key ID
+
+The `key passwd` command printed a description of the new key, including the user and host of the key, instead of its ID. It now prints the new key ID, like `key add` does.
+
+https://github.com/restic/restic/issues/5757
