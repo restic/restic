@@ -55,8 +55,8 @@ type BlobCacheChangeStream struct {
 const overhead = len(restic.ID{}) + 64
 
 func NewBlobCache(ctx context.Context, wg *errgroup.Group, cfg BlobCacheConfig) *BlobCache {
-	if cfg.size < 32*(1<<20) {
-		panic("Blob cache size should be at least 32 MiB!!")
+	if cfg.size < 256*(1<<20) {
+		panic("blob cache size should be at least 256 MiB")
 	}
 	debug.Log("Creating blob cache of size %v", cfg.size)
 
@@ -185,8 +185,11 @@ func (c *BlobCache) startDownloaders(ctx context.Context, numDownloaders int,
 						return fmt.Errorf("not enough cache size to store a blob; needs at least %d bytes, but has only %d bytes", size, c.free)
 					}
 				}
-				c.c.Add(id, data)
-				c.free -= size
+				if !c.c.Contains(id) {
+					// add to the cache only if the blob does not exist
+					c.c.Add(id, data)
+					c.free -= size
+				}
 				if _, ok := c.queuedBlobs[id]; ok {
 					close(c.queuedBlobs[id])
 					delete(c.queuedBlobs, id)
