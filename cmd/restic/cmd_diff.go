@@ -385,6 +385,7 @@ type setInfo struct {
 }
 
 type outputJSON struct {
+	MessageType string      `json:"message_type"` // "set_differences"
 	ASnapshots  []restic.ID `json:"a_snapshots"`
 	BSnapshots  []restic.ID `json:"b_snapshots"`
 	ASet        setInfo     `json:"a_set"`
@@ -537,7 +538,12 @@ func calculateSummary(
 	ASet, BSet restic.AssociatedBlobSet,
 ) (summary outputJSON, err error) {
 
-	summary = outputJSON{ASnapshots: ASnapshots, BSnapshots: BSnapshots}
+	summary = outputJSON{
+		MessageType: "set_differences",
+		ASnapshots:  ASnapshots,
+		BSnapshots:  BSnapshots,
+	}
+
 	err = calcStats(ASet, repo, &summary.ASet)
 	if err != nil {
 		return summary, err
