@@ -16,6 +16,7 @@ import (
 	rtest "github.com/restic/restic/internal/test"
 )
 
+// testRunDiffOutput deals with running diff - version 1 - compare two single snapshots
 func testRunDiffOutput(t testing.TB, gopts global.Options, firstSnapshotID string, secondSnapshotID string) (string, error) {
 	t.Helper()
 	buf, err := withCaptureStdout(t, gopts, func(ctx context.Context, gopts global.Options) error {
@@ -27,6 +28,7 @@ func testRunDiffOutput(t testing.TB, gopts global.Options, firstSnapshotID strin
 	return buf.String(), err
 }
 
+// testRunDiffOutputWithOpts deals with running diff - version 2 - compare hosts
 func testRunDiffOutputWithOpts(t testing.TB, opts DiffOptions, gopts global.Options, hostA string, hostB string,
 ) (*bytes.Buffer, error) {
 	t.Helper()
@@ -36,6 +38,7 @@ func testRunDiffOutputWithOpts(t testing.TB, opts DiffOptions, gopts global.Opti
 	return buf, err
 }
 
+// testRunDiffSetsMayFail deals with running diff - version 3 - snapshot sets
 func testRunDiffSetsMayFail(t testing.TB, gopts global.Options, setA []string, setB []string) ([]byte, error) {
 	t.Helper()
 	gopts.JSON = true
@@ -45,6 +48,15 @@ func testRunDiffSetsMayFail(t testing.TB, gopts global.Options, setA []string, s
 			setBSlice: setB,
 		}
 		return runDiff(ctx, opts, gopts, nil, gopts.Term)
+	})
+	return buf.Bytes(), err
+}
+
+// testRunDiffMayFail deals with error exit tests
+func testRunDiffMayFail(t testing.TB, gopts global.Options, opts DiffOptions, args []string) ([]byte, error) {
+	t.Helper()
+	buf, err := withCaptureStdout(t, gopts, func(ctx context.Context, gopts global.Options) error {
+		return runDiff(ctx, opts, gopts, args, gopts.Term)
 	})
 	return buf.Bytes(), err
 }
@@ -226,12 +238,6 @@ func TestDiffSetsJSON(t *testing.T) {
 	testSetupBackupData(t, env)
 	opts := BackupOptions{}
 
-	_, err := testRunDiffSetsMayFail(t, env.gopts,
-		nil, []string{"deadbeef"})
-	rtest.Assert(t, err != nil, "expected parameter error")
-	rtest.Assert(t, strings.Contains(err.Error(), "set-b-snapshots cannot be used"),
-		"expected set B snapshot error message")
-
 	testRunBackup(t, "", []string{filepath.Join(env.testdata, "0", "0", "9", "1")}, opts, env.gopts)
 	list := testListSnapshotsSort(t, env.gopts, 1)
 	snapshotID1 := list[0].String()
@@ -329,4 +335,50 @@ func TestDiffHostsJSON(t *testing.T) {
 		statsDiffHosts.MessageType)
 	rtest.Assert(t, statsDiffHosts.Common.DataCount == 1,
 		"expected one shared blob, got %d", statsDiffHosts.Common.DataCount)
+}
+
+func TestDiffErrorExits(t *testing.T) {
+	env, cleanup, _, _ := setupDiffRepo(t)
+	defer cleanup()
+
+	// test 4 error exits
+	tests := []struct {
+		opts    DiffOptions
+		args    []string
+		wantErr string
+	}{
+		{
+			opts: DiffOptions{
+				setBSlice: []string{"4711beef"},
+			},
+			wantErr: "--set-b-snapshots cannot be used unless --set-a-snapshots is used",
+		},
+		{
+			opts: DiffOptions{
+				diffHosts: true,
+				setASlice: []string{"4711beef"},
+			},
+			wantErr: "you cannot specify --diff-hosts and --set-a-snapshots together",
+		},
+		{
+			args:    []string{"12345678"},
+			wantErr: "specify two snapshot IDs",
+		},
+		{
+			opts: DiffOptions{
+				diffHosts: true,
+			},
+			args:    []string{"Douglas"},
+			wantErr: "specify two host names",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.wantErr, func(t *testing.T) {
+			_, err := testRunDiffMayFail(t, env.gopts, tc.opts, tc.args)
+			rtest.Assert(t, err != nil, "expected an error")
+			rtest.Assert(t, strings.Contains(err.Error(), tc.wantErr),
+				"expected %q, got %q", tc.wantErr, err.Error())
+		})
+	}
 }
