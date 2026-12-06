@@ -1,0 +1,21 @@
+Enhancement: `restic diff` can now compare hosts and snapshot sets
+
+In the past you could only compare two different snapshots and get an overview
+over differences.
+
+You can now compare snapshots from two different hosts, which can be further filtered
+by subfolder.
+You also can compare two snapshot sets against one another or one snapshots set
+against the rest of the repository.
+
+The output of those comparisons contains the count and sizes of the following sets
+as they would appear on disk: set-A and set-B by itself, their intersection and union sets
+and finally the subsets which are exclusive to A resp B. Tree blob and data blob
+are shown separately and well as the sum of both blobs, together with their sizes.
+
+At the end percentages are shown which indicate commonality and uniqueness of these
+different subsets.
+
+https://forum.restic.net/t/how-to-check-deduplication-across-sources/10512
+https://github.com/restic/restic/issues/22201
+https://github.com/restic/restic/pull/22253
