@@ -35,6 +35,6 @@ func (*UpgradeRepoV2) RepoCheck() bool {
 	return true
 }
 
-func (m *UpgradeRepoV2) Apply(ctx context.Context, repo restic.Repository) error {
-	return repository.UpgradeRepo(ctx, repo.(*repository.Repository), "")
+func (m *UpgradeRepoV2) Apply(ctx context.Context, repo *repository.Repository) error {
+	return repository.UpgradeRepo(ctx, repo, "")
 }
