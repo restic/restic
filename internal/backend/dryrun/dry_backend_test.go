@@ -9,9 +9,9 @@ import (
 	"testing"
 
 	"github.com/restic/restic/internal/backend"
-
 	"github.com/restic/restic/internal/backend/dryrun"
 	"github.com/restic/restic/internal/backend/mem"
+	"github.com/restic/restic/internal/backend/mock"
 )
 
 // make sure that Backend implements backend.Backend
@@ -115,5 +115,64 @@ func TestDry(t *testing.T) {
 		} else if err != nil {
 			t.Errorf("%d. %s error = %q, want nil", i, step.op, err)
 		}
+	}
+}
+
+func TestDryWarmup(t *testing.T) {
+	ctx := t.Context()
+	handle := backend.Handle{Type: backend.PackFile, Name: "0123456789abcdef"}
+
+	var warmupCalls, warmupWaitCalls int
+	inner := mock.NewBackend()
+	inner.WarmupFn = func(_ context.Context, h []backend.Handle) ([]backend.Handle, error) {
+		warmupCalls++
+		return h, nil
+	}
+	inner.WarmupWaitFn = func(_ context.Context, _ []backend.Handle) error {
+		warmupWaitCalls++
+		return nil
+	}
+
+	// Regular dryrun backend suppresses warmup.
+	dry := dryrun.New(inner)
+	warming, err := dry.Warmup(ctx, []backend.Handle{handle})
+	if err != nil {
+		t.Fatalf("dry.Warmup error = %v", err)
+	}
+	if len(warming) != 0 {
+		t.Fatalf("dry.Warmup returned %v, want empty", warming)
+	}
+	if err := dry.WarmupWait(ctx, []backend.Handle{handle}); err != nil {
+		t.Fatalf("dry.WarmupWait error = %v", err)
+	}
+	if warmupCalls != 0 || warmupWaitCalls != 0 {
+		t.Fatalf("dry backend forwarded warmup calls: warmup=%d wait=%d, want 0", warmupCalls, warmupWaitCalls)
+	}
+
+	// Read-only --no-lock dryrun backend forwards warmup while still dropping writes.
+	ro := dryrun.NewAllowWarmup(inner)
+	warming, err = ro.Warmup(ctx, []backend.Handle{handle})
+	if err != nil {
+		t.Fatalf("ro.Warmup error = %v", err)
+	}
+	if len(warming) != 1 || warming[0] != handle {
+		t.Fatalf("ro.Warmup returned %v, want [%v]", warming, handle)
+	}
+	if err := ro.WarmupWait(ctx, warming); err != nil {
+		t.Fatalf("ro.WarmupWait error = %v", err)
+	}
+	if warmupCalls != 1 || warmupWaitCalls != 1 {
+		t.Fatalf("allow-warmup backend calls: warmup=%d wait=%d, want 1", warmupCalls, warmupWaitCalls)
+	}
+
+	// Writes and deletes are still suppressed.
+	if err := ro.Save(ctx, handle, backend.NewByteReader([]byte("data"), nil)); err != nil {
+		t.Fatalf("ro.Save error = %v", err)
+	}
+	if err := ro.Remove(ctx, handle); err != nil {
+		t.Fatalf("ro.Remove error = %v", err)
+	}
+	if err := ro.Delete(ctx); err != nil {
+		t.Fatalf("ro.Delete error = %v", err)
 	}
 }

@@ -502,6 +502,7 @@ func (be *s3) requestRestore(ctx context.Context, filename string) (bool, error)
 		if errors.As(err, &e) {
 			switch e.Code {
 			case "InvalidObjectState":
+				debug.Log("s3 file %s restore returned InvalidObjectState, assuming warm", filename)
 				return false, nil
 			case "RestoreAlreadyInProgress":
 				return true, nil
@@ -516,11 +517,13 @@ func (be *s3) requestRestore(ctx context.Context, filename string) (bool, error)
 
 // getWarmupStatus returns the warmup status of the provided object.
 func (be *s3) getWarmupStatus(objectInfo minio.ObjectInfo) warmupStatus {
-	// We can't use objectInfo.StorageClass to get the storage class of the
-	// object because this field is only set during ListObjects operations.
-	// The response header is the documented way to get the storage class
-	// for GetObject/StatObject operations.
-	storageClass := objectInfo.Metadata.Get("X-Amz-Storage-Class")
+	// minio-go currently only populates objectInfo.StorageClass for ListObjects
+	// and exposes X-Amz-Storage-Class via Metadata for StatObject/GetObject.
+	// Check StorageClass first in case future minio-go versions populate it too.
+	storageClass := objectInfo.StorageClass
+	if storageClass == "" {
+		storageClass = objectInfo.Metadata.Get("X-Amz-Storage-Class")
+	}
 	isArchiveClass := slices.Contains(archiveClasses, storageClass)
 	if !isArchiveClass {
 		return warmupStatusWarm

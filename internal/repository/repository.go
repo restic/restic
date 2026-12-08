@@ -184,6 +184,12 @@ func (r *Repository) SetDryRun() {
 	r.be = dryrun.New(r.be)
 }
 
+// SetReadOnly prevents writes and deletes on the repo backend while still
+// allowing read operations including cold-storage warmup.
+func (r *Repository) SetReadOnly() {
+	r.be = dryrun.NewAllowWarmup(r.be)
+}
+
 func (r *Repository) Checker() *Checker {
 	return newChecker(r)
 }

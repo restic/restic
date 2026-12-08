@@ -11,6 +11,7 @@ import (
 	"github.com/restic/restic/internal/backend"
 	"github.com/restic/restic/internal/data"
 	"github.com/restic/restic/internal/errors"
+	"github.com/restic/restic/internal/feature"
 	"github.com/restic/restic/internal/global"
 	"github.com/restic/restic/internal/repository"
 	"github.com/restic/restic/internal/restic"
@@ -40,6 +41,65 @@ func TestCheckRestoreNoLock(t *testing.T) {
 
 	snapshotIDs := testListSnapshots(t, env.gopts, 4)
 	testRunRestore(t, env.gopts, filepath.Join(env.base, "restore"), snapshotIDs[0].String())
+}
+
+type warmupRecordingBackend struct {
+	backend.Backend
+	warmupHandles     []backend.Handle
+	warmupWaitHandles []backend.Handle
+}
+
+func (b *warmupRecordingBackend) Warmup(_ context.Context, h []backend.Handle) ([]backend.Handle, error) {
+	b.warmupHandles = append(b.warmupHandles, h...)
+	return h, nil
+}
+
+func (b *warmupRecordingBackend) WarmupWait(_ context.Context, h []backend.Handle) error {
+	b.warmupWaitHandles = append(b.warmupWaitHandles, h...)
+	return nil
+}
+
+func TestCheckRestoreNoLockWarmup(t *testing.T) {
+	defer feature.TestSetFlag(t, feature.Flag, feature.S3Restore, true)()
+
+	repository.TestInjectKey(t, restic.TestParseID("a19acdab068765b022ffb81cb5aac83c5de4bf4fbce0d26e9ade8e636c6ae49f"), `{"mac":{"k":"TbkpCBdNYAvAwb+64r8VGw==","r":"Q5V1CnAvBQREgJAOQD40Bw=="},"encrypt":"SjCkTpms+XOUJR5LSsy2G+uO9ngG7H0L+IVwPV4u70A="}`)
+	env, cleanup := withTestEnvironment(t)
+	defer cleanup()
+
+	datafile := filepath.Join("testdata", "small-repo.tar.gz")
+	rtest.SetupTarTestFixture(t, env.base, datafile)
+
+	env.gopts.NoLock = true
+
+	var rec *warmupRecordingBackend
+	env.gopts.BackendTestHook = func(r backend.Backend) (backend.Backend, error) {
+		rec = &warmupRecordingBackend{Backend: r}
+		return rec, nil
+	}
+
+	// check --no-lock --read-data must warm up packs instead of being swallowed by dry-run mode.
+	_, err := testRunCheckOutputWithOpts(t, env.gopts, CheckOptions{ReadData: true}, nil)
+	rtest.OK(t, err)
+	rtest.Assert(t, rec != nil && len(rec.warmupHandles) > 0, "expected check --no-lock --read-data to call Warmup")
+	rtest.Equals(t, rec.warmupHandles, rec.warmupWaitHandles)
+
+	snapshotIDs := testListSnapshots(t, env.gopts, 4)
+
+	// restore --no-lock --dry-run must still not warm up packs.
+	rec = nil
+	rtest.OK(t, withTermStatus(t, env.gopts, func(ctx context.Context, gopts global.Options) error {
+		return runRestore(ctx, RestoreOptions{
+			Target: filepath.Join(env.base, "restore-dry"),
+			DryRun: true,
+		}, gopts, gopts.Term, []string{snapshotIDs[0].String()})
+	}))
+	rtest.Assert(t, rec != nil && len(rec.warmupHandles) == 0, "expected restore --no-lock --dry-run not to call Warmup")
+
+	// restore --no-lock must warm up packs instead of being swallowed by dry-run mode.
+	rec = nil
+	testRunRestore(t, env.gopts, filepath.Join(env.base, "restore"), snapshotIDs[0].String())
+	rtest.Assert(t, rec != nil && len(rec.warmupHandles) > 0, "expected restore --no-lock to call Warmup")
+	rtest.Equals(t, rec.warmupHandles, rec.warmupWaitHandles)
 }
 
 // a listOnceBackend only allows listing once per filetype
