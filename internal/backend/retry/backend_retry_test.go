@@ -632,3 +632,45 @@ func TestRetryAtLeastOnce(t *testing.T) {
 	delay = retry.NextBackOff()
 	test.Equals(t, expBackOff.InitialInterval*time.Duration(expBackOff.Multiplier), delay, "retries must work after reset")
 }
+
+func TestBackendLoadReportsVanishedLockQuietly(t *testing.T) {
+	notFound := errors.New("not found")
+	otherErr := errors.New("other error")
+
+	for _, tc := range []struct {
+		name       string
+		fileType   backend.FileType
+		err        error
+		wantReport bool
+	}{
+		{"vanished lock", backend.LockFile, notFound, false},
+		{"vanished data file", backend.PackFile, notFound, true},
+		{"unreadable lock", backend.LockFile, otherErr, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			be := mock.NewBackend()
+			be.OpenReaderFn = func(ctx context.Context, h backend.Handle, length int, offset int64) (io.ReadCloser, error) {
+				return nil, tc.err
+			}
+			be.PropertiesFn = func() backend.Properties {
+				return backend.Properties{Connections: 2, HasFlakyErrors: true}
+			}
+			be.IsNotExistFn = func(err error) bool {
+				return errors.Is(err, notFound)
+			}
+			be.IsPermanentErrorFn = func(err error) bool {
+				return errors.Is(err, notFound) || errors.Is(err, otherErr)
+			}
+
+			reports := 0
+			TestFastRetries(t)
+			retryBackend := New(be, time.Second, func(string, error, time.Duration) { reports++ }, nil)
+
+			err := retryBackend.Load(context.TODO(), backend.Handle{Type: tc.fileType, Name: "abc"}, 0, 0, func(rd io.Reader) error {
+				return nil
+			})
+			test.Assert(t, errors.Is(err, tc.err), "unexpected error %v", err)
+			test.Assert(t, (reports > 0) == tc.wantReport, "got %d reports, want report: %v", reports, tc.wantReport)
+		})
+	}
+}

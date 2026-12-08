@@ -95,6 +95,12 @@ func (b *retryAtLeastOnce) Reset() {
 var fastRetries = false
 
 func (be *Backend) retry(ctx context.Context, msg string, f func() error) error {
+	return be.retryWithFilter(ctx, msg, nil, f)
+}
+
+// retryWithFilter works like retry, but does not report errors for which
+// quiet returns true. quiet may be nil.
+func (be *Backend) retryWithFilter(ctx context.Context, msg string, quiet func(error) bool, f func() error) error {
 	// Don't do anything when called with an already cancelled context. There would be
 	// no retries in that case either, so be consistent and abort always.
 	// This enforces a strict contract for backend methods: Using a cancelled context
@@ -147,7 +153,7 @@ func (be *Backend) retry(ctx context.Context, msg string, f func() error) error 
 		},
 		backoff.WithContext(b, ctx),
 		func(err error, d time.Duration) {
-			if be.Report != nil {
+			if be.Report != nil && (quiet == nil || !quiet(err)) {
 				be.Report(msg, err, d)
 			}
 		},
@@ -212,7 +218,16 @@ func (be *Backend) Load(ctx context.Context, h backend.Handle, length int, offse
 		}
 	}
 
-	err = be.retry(ctx, fmt.Sprintf("Load(%v, %v, %v)", h, length, offset),
+	var quiet func(error) bool
+	if h.Type == backend.LockFile {
+		// Lock files are routinely removed by other restic processes between
+		// listing and loading them. The caller handles a missing lock file, so
+		// don't report it as an error. Other errors are still reported, and a
+		// lock file that stays unreadable surfaces as an error of the caller.
+		quiet = be.Backend.IsNotExist
+	}
+
+	err = be.retryWithFilter(ctx, fmt.Sprintf("Load(%v, %v, %v)", h, length, offset), quiet,
 		func() error {
 			return be.Backend.Load(ctx, h, length, offset, consumer)
 		})
