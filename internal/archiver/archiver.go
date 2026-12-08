@@ -743,7 +743,7 @@ func (arch *Archiver) saveTree(ctx context.Context, snPath string, atree *tree, 
 		}
 
 		// not a leaf node, archive subtree
-		fn, _, err := arch.saveTree(ctx, join(snPath, name), &subatree, oldSubtree, func(n *data.Node, is ItemStats) {
+		fn, subNodeCount, err := arch.saveTree(ctx, join(snPath, name), &subatree, oldSubtree, func(n *data.Node, is ItemStats) {
 			arch.trackItem(snItem, oldNode, n, is, time.Since(start))
 		})
 		if err != nil {
@@ -755,7 +755,13 @@ func (arch *Archiver) saveTree(ctx context.Context, snPath string, atree *tree, 
 			return futureNode{}, 0, err
 		}
 
-		nodes = append(nodes, fn)
+		if subNodeCount > 0 {
+			nodes = append(nodes, fn)
+		}
+	}
+
+	if snPath != "/" && len(nodes) == 0 {
+		return futureNode{}, 0, nil
 	}
 
 	fn := arch.treeSaver.Save(ctx, snPath, atree.FileInfoPath, node, nodes, complete)

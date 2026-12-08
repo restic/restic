@@ -1867,6 +1867,341 @@ func TestArchiverExplicitBackupTarget(t *testing.T) {
 	}
 }
 
+type openErrFS struct {
+	fs.FS
+	failBase string
+	err      error
+}
+
+func (f *openErrFS) OpenFile(name string, flag int, metadataOnly bool) (fs.File, error) {
+	if filepath.Base(name) == f.failBase {
+		return nil, f.err
+	}
+	return f.FS.OpenFile(name, flag, metadataOnly)
+}
+
+func TestArchiverEmptySyntheticParent(t *testing.T) {
+	var tests = []struct {
+		name               string
+		src                TestDir
+		targets            []string
+		targetsFn          func(tempdir string) []string
+		want               TestDir
+		wantErr            string
+		wantDirs           ChangeStats
+		wantFiles          ChangeStats
+		wantTreeBlobs      int
+		forbiddenCompleted []string
+		fsWrap             func(fs.FS) fs.FS
+		selFn              SelectFunc
+		errFn              ErrorFunc
+	}{
+		{
+			name:               "disappeared-nested-target",
+			src:                TestDir{"test": TestDir{}},
+			targets:            []string{filepath.FromSlash("test/missing")},
+			wantErr:            "snapshot is empty",
+			forbiddenCompleted: []string{"/test/"},
+		},
+		{
+			name: "disappeared-absolute-nested-target",
+			src:  TestDir{"test": TestDir{}},
+			targetsFn: func(tempdir string) []string {
+				return []string{filepath.Join(tempdir, "test", "missing")}
+			},
+			wantErr: "snapshot is empty",
+		},
+		{
+			name: "unreadable-nested-target-ignored-error",
+			src: TestDir{
+				"test": TestDir{
+					"testfile": TestFile{Content: "secret"},
+				},
+			},
+			targets:            []string{filepath.FromSlash("test/testfile")},
+			wantErr:            "snapshot is empty",
+			forbiddenCompleted: []string{"/test/"},
+			fsWrap: func(base fs.FS) fs.FS {
+				return &openErrFS{FS: base, failBase: "testfile", err: os.ErrPermission}
+			},
+			errFn: func(string, error) error { return nil },
+		},
+		{
+			name: "deep-nested-all-skipped",
+			src: TestDir{
+				"a": TestDir{
+					"b": TestDir{
+						"c": TestDir{},
+					},
+				},
+			},
+			targets:            []string{filepath.FromSlash("a/b/c/d")},
+			wantErr:            "snapshot is empty",
+			forbiddenCompleted: []string{"/a/", "/a/b/", "/a/b/c/"},
+		},
+		{
+			name: "nested-socket-target",
+			src: TestDir{
+				"test": TestDir{
+					"testfile": TestFile{Content: ""},
+				},
+			},
+			targets:            []string{filepath.FromSlash("test/testfile")},
+			wantErr:            "snapshot is empty",
+			forbiddenCompleted: []string{"/test/"},
+			fsWrap: func(base fs.FS) fs.FS {
+				return &overrideFS{
+					FS:         base,
+					overrideFI: &fs.ExtendedFileInfo{Mode: os.ModeSocket},
+				}
+			},
+		},
+		{
+			name: "unrolled-tree-all-skipped-and-excluded",
+			src: TestDir{
+				"test": TestDir{
+					"sub": TestDir{
+						"skip.txt": TestFile{Content: "skip"},
+					},
+				},
+			},
+			targets:            []string{filepath.FromSlash("test/sub"), filepath.FromSlash("test/sub/missing")},
+			wantErr:            "snapshot is empty",
+			forbiddenCompleted: []string{"/test/", "/test/sub/"},
+			selFn: func(item string, _ *fs.ExtendedFileInfo, _ fs.FS) bool {
+				return filepath.Ext(item) != ".txt"
+			},
+		},
+		{
+			name: "ignored-subtree-error",
+			src: TestDir{
+				"a": TestDir{},
+			},
+			targets:            []string{filepath.FromSlash("a/b/c")},
+			wantErr:            "snapshot is empty",
+			forbiddenCompleted: []string{"/a/", "/a/b/"},
+			errFn:              func(string, error) error { return nil },
+		},
+		{
+			name: "multi-target-partial-skip-no-empty-parent",
+			src: TestDir{
+				"test": TestDir{},
+				"keep": TestDir{
+					"b": TestFile{Content: "keep"},
+				},
+			},
+			targets: []string{filepath.FromSlash("test/missing"), filepath.FromSlash("keep/b")},
+			want: TestDir{
+				"keep": TestDir{
+					"b": TestFile{Content: "keep"},
+				},
+			},
+			wantDirs:           ChangeStats{New: 1},
+			wantFiles:          ChangeStats{New: 1},
+			wantTreeBlobs:      2,
+			forbiddenCompleted: []string{"/test/"},
+		},
+		{
+			name: "explicit-empty-dir-preserved",
+			src: TestDir{
+				"test": TestDir{
+					"empty": TestDir{},
+				},
+			},
+			targets: []string{filepath.FromSlash("test/empty")},
+			want: TestDir{
+				"test": TestDir{
+					"empty": TestDir{},
+				},
+			},
+			wantDirs:      ChangeStats{New: 2},
+			wantTreeBlobs: 3,
+		},
+		{
+			name: "explicit-dir-children-excluded-still-preserved",
+			src: TestDir{
+				"test": TestDir{
+					"a": TestDir{
+						"b.txt": TestFile{Content: "b"},
+					},
+				},
+			},
+			targets: []string{filepath.FromSlash("test/a")},
+			want: TestDir{
+				"test": TestDir{
+					"a": TestDir{},
+				},
+			},
+			wantDirs:      ChangeStats{New: 2},
+			wantTreeBlobs: 3,
+			selFn: func(string, *fs.ExtendedFileInfo, fs.FS) bool {
+				return false
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := t.Context()
+
+			tempdir, repo := prepareTempdirRepoSrc(t, test.src)
+
+			var targetFS fs.FS = fs.NewLocal()
+			if test.fsWrap != nil {
+				targetFS = test.fsWrap(targetFS)
+			}
+			arch := New(repo, fs.Track{FS: targetFS}, Options{})
+			if test.selFn != nil {
+				arch.Select = test.selFn
+			}
+			if test.errFn != nil {
+				arch.Error = test.errFn
+			}
+
+			var mu sync.Mutex
+			completed := make(map[string]struct{})
+			arch.CompleteItem = func(item string, _ ItemAction, _ ItemStats, _ time.Duration) {
+				mu.Lock()
+				completed[item] = struct{}{}
+				mu.Unlock()
+			}
+
+			back := rtest.Chdir(t, tempdir)
+			defer back()
+
+			targets := test.targets
+			if test.targetsFn != nil {
+				targets = test.targetsFn(tempdir)
+			}
+
+			_, snapshotID, summary, err := arch.Snapshot(ctx, targets, SnapshotOptions{Time: time.Now()})
+			for _, forbidden := range test.forbiddenCompleted {
+				if _, ok := completed[forbidden]; ok {
+					t.Errorf("unexpected CompleteItem callback for skipped synthetic parent %q", forbidden)
+				}
+			}
+			if test.wantErr != "" {
+				for item := range completed {
+					if item != "/" {
+						t.Errorf("unexpected CompleteItem callback %q for empty snapshot", item)
+					}
+				}
+			}
+
+			if test.wantErr != "" {
+				if err == nil {
+					t.Fatalf("expected error %q, got nil (snapshot %v)", test.wantErr, snapshotID.Str())
+				}
+				if err.Error() != test.wantErr {
+					t.Fatalf("unexpected error: want %q, got %q", test.wantErr, err.Error())
+				}
+				return
+			}
+
+			rtest.OK(t, err)
+			TestEnsureSnapshot(t, repo, snapshotID, test.want)
+			rtest.Equals(t, test.wantDirs, summary.Dirs)
+			rtest.Equals(t, test.wantFiles, summary.Files)
+			rtest.Equals(t, test.wantTreeBlobs, summary.TreeBlobs)
+			checker.TestCheckRepo(t, repo)
+		})
+	}
+}
+
+func TestArchiverEmptySyntheticParentWithParentSnapshot(t *testing.T) {
+	t.Run("all-skipped", func(t *testing.T) {
+		ctx := t.Context()
+		tempdir, repo := prepareTempdirRepoSrc(t, TestDir{
+			"test": TestDir{
+				"a": TestFile{Content: "hello"},
+			},
+		})
+
+		back := rtest.Chdir(t, tempdir)
+		defer back()
+
+		targets := []string{filepath.FromSlash("test/a")}
+		arch1 := New(repo, fs.Track{FS: fs.NewLocal()}, Options{})
+		sn1, _, _, err := arch1.Snapshot(ctx, targets, SnapshotOptions{Time: time.Now()})
+		rtest.OK(t, err)
+
+		rtest.OK(t, os.Remove(filepath.Join(tempdir, "test", "a")))
+
+		arch2 := New(repo, fs.Track{FS: fs.NewLocal()}, Options{})
+		var mu sync.Mutex
+		completed := make(map[string]struct{})
+		arch2.CompleteItem = func(item string, _ ItemAction, _ ItemStats, _ time.Duration) {
+			mu.Lock()
+			completed[item] = struct{}{}
+			mu.Unlock()
+		}
+
+		_, snapshotID, _, err := arch2.Snapshot(ctx, targets, SnapshotOptions{
+			Time:           time.Now(),
+			ParentSnapshot: sn1,
+		})
+		if _, ok := completed["/test/"]; ok {
+			t.Errorf("unexpected CompleteItem callback for skipped synthetic parent %q", "/test/")
+		}
+		if err == nil {
+			t.Fatalf("expected error %q, got nil (snapshot %v)", "snapshot is empty", snapshotID.Str())
+		}
+		if err.Error() != "snapshot is empty" {
+			t.Fatalf("unexpected error: want %q, got %q", "snapshot is empty", err.Error())
+		}
+	})
+
+	t.Run("partial-skip", func(t *testing.T) {
+		ctx := t.Context()
+		tempdir, repo := prepareTempdirRepoSrc(t, TestDir{
+			"test": TestDir{
+				"a": TestFile{Content: "gone"},
+			},
+			"keep": TestDir{
+				"b": TestFile{Content: "stay"},
+			},
+		})
+
+		back := rtest.Chdir(t, tempdir)
+		defer back()
+
+		targets := []string{filepath.FromSlash("test/a"), filepath.FromSlash("keep/b")}
+		arch1 := New(repo, fs.Track{FS: fs.NewLocal()}, Options{})
+		sn1, _, _, err := arch1.Snapshot(ctx, targets, SnapshotOptions{Time: time.Now()})
+		rtest.OK(t, err)
+
+		rtest.OK(t, os.Remove(filepath.Join(tempdir, "test", "a")))
+
+		arch2 := New(repo, fs.Track{FS: fs.NewLocal()}, Options{})
+		var mu sync.Mutex
+		completed := make(map[string]struct{})
+		arch2.CompleteItem = func(item string, _ ItemAction, _ ItemStats, _ time.Duration) {
+			mu.Lock()
+			completed[item] = struct{}{}
+			mu.Unlock()
+		}
+
+		_, snapshotID, summary, err := arch2.Snapshot(ctx, targets, SnapshotOptions{
+			Time:           time.Now(),
+			ParentSnapshot: sn1,
+		})
+		rtest.OK(t, err)
+		if _, ok := completed["/test/"]; ok {
+			t.Errorf("unexpected CompleteItem callback for skipped synthetic parent %q", "/test/")
+		}
+
+		TestEnsureSnapshot(t, repo, snapshotID, TestDir{
+			"keep": TestDir{
+				"b": TestFile{Content: "stay"},
+			},
+		})
+		rtest.Equals(t, ChangeStats{Unchanged: 1}, summary.Dirs)
+		rtest.Equals(t, ChangeStats{Unchanged: 1}, summary.Files)
+		rtest.Equals(t, 1, summary.TreeBlobs)
+		checker.TestCheckRepo(t, repo)
+	})
+}
+
 // MockFS keeps track which files are read.
 type MockFS struct {
 	fs.FS
