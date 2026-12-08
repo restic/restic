@@ -31,6 +31,7 @@ import (
 	"github.com/restic/restic/internal/textfile"
 	"github.com/restic/restic/internal/ui"
 	"github.com/restic/restic/internal/ui/backup"
+	"github.com/restic/restic/internal/ui/quote"
 )
 
 func newBackupCommand(globalOptions *global.Options) *cobra.Command {
@@ -187,9 +188,9 @@ func filterExisting(items []string, warnf func(msg string, args ...any)) (result
 		_, err := fs.Lstat(item)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
-				warnf("%v does not exist, skipping\n", ui.Quote(item))
+				warnf("%v does not exist, skipping\n", quote.String(item))
 			} else {
-				warnf("%v cannot be accessed, skipping\n", ui.Quote(item))
+				warnf("%v cannot be accessed, skipping\n", quote.String(item))
 			}
 			continue
 		}
@@ -646,7 +647,7 @@ func runBackup(ctx context.Context, opts BackupOptions, gopts global.Options, te
 		sc.Result = progressReporter.ReportTotal
 
 		if !gopts.JSON {
-			printer.V("start scan on %v", ui.QuoteSlice(targets))
+			printer.V("start scan on %v", quote.Slice(targets))
 		}
 		wg.Go(func() error { return sc.Scan(cancelCtx, targets) })
 	}
@@ -692,7 +693,7 @@ func runBackup(ctx context.Context, opts BackupOptions, gopts global.Options, te
 	}
 
 	if !gopts.JSON {
-		printer.V("start backup on %v", ui.QuoteSlice(targets))
+		printer.V("start backup on %v", quote.Slice(targets))
 	}
 	_, id, summary, err := arch.Snapshot(ctx, targets, snapshotOpts)
 

@@ -22,6 +22,7 @@ import (
 	"github.com/restic/restic/internal/restic"
 	"github.com/restic/restic/internal/ui"
 	"github.com/restic/restic/internal/ui/progress"
+	"github.com/restic/restic/internal/ui/quote"
 	"github.com/restic/restic/internal/walker"
 )
 
@@ -296,7 +297,7 @@ type textLsPrinter struct {
 }
 
 func (p *textLsPrinter) Snapshot(sn *data.Snapshot) error {
-	p.termPrinter.P("%v filtered by %v:", sn, ui.QuoteSlice(p.dirs))
+	p.termPrinter.P("%v filtered by %v:", sn, quote.Slice(p.dirs))
 	return nil
 }
 func (p *textLsPrinter) NodeOutput(node lsNodeOutput, isPrefixDirectory bool) error {

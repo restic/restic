@@ -14,6 +14,7 @@ import (
 	"github.com/restic/restic/internal/restic"
 	"github.com/restic/restic/internal/restorer"
 	"github.com/restic/restic/internal/ui"
+	"github.com/restic/restic/internal/ui/quote"
 	restoreui "github.com/restic/restic/internal/ui/restore"
 
 	"github.com/spf13/cobra"
@@ -243,7 +244,7 @@ func runRestore(ctx context.Context, opts RestoreOptions, gopts global.Options,
 	}
 
 	if !gopts.JSON {
-		printer.P("restoring %s to %s\n", res.Snapshot(), ui.Quote(opts.Target))
+		printer.P("restoring %s to %s\n", res.Snapshot(), quote.String(opts.Target))
 	}
 
 	countRestoredFiles, err := res.RestoreTo(ctx, opts.Target)
@@ -259,7 +260,7 @@ func runRestore(ctx context.Context, opts RestoreOptions, gopts global.Options,
 
 	if opts.Verify {
 		if !gopts.JSON {
-			printer.P("verifying files in %s\n", ui.Quote(opts.Target))
+			printer.P("verifying files in %s\n", quote.String(opts.Target))
 		}
 		var count int
 		t0 := time.Now()
@@ -273,7 +274,7 @@ func runRestore(ctx context.Context, opts RestoreOptions, gopts global.Options,
 		}
 
 		if !gopts.JSON {
-			printer.P("finished verifying %d files in %s (took %s)\n", count, ui.Quote(opts.Target),
+			printer.P("finished verifying %d files in %s (took %s)\n", count, quote.String(opts.Target),
 				time.Since(t0).Round(time.Millisecond))
 		}
 	}
