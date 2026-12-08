@@ -987,8 +987,11 @@ func TestArchiverSaveDirDuplicateExcludedEntry(t *testing.T) {
 	}}
 	arch := New(repo, testFS, Options{})
 	arch.summary = &Summary{}
-	arch.Select = func(item string, fi *fs.ExtendedFileInfo, _ fs.FS) bool {
-		return filepath.Base(item) != "excluded"
+	arch.Select = func(item string, fi *fs.ExtendedFileInfo, _ fs.FS) SelectResult {
+		if filepath.Base(item) != "excluded" {
+			return SelectInclude
+		}
+		return SelectExclude
 	}
 	arch.Error = func(item string, err error) error {
 		t.Errorf("unexpected archiver error for %v: %v", item, err)
@@ -1652,8 +1655,8 @@ func TestArchiverSnapshotSelect(t *testing.T) {
 				},
 				"other": TestFile{Content: "another file"},
 			},
-			selFn: func(item string, fi *fs.ExtendedFileInfo, _ fs.FS) bool {
-				return true
+			selFn: func(item string, fi *fs.ExtendedFileInfo, _ fs.FS) SelectResult {
+				return SelectInclude
 			},
 		},
 		{
@@ -1669,8 +1672,8 @@ func TestArchiverSnapshotSelect(t *testing.T) {
 				},
 				"other": TestFile{Content: "another file"},
 			},
-			selFn: func(item string, fi *fs.ExtendedFileInfo, _ fs.FS) bool {
-				return false
+			selFn: func(item string, fi *fs.ExtendedFileInfo, _ fs.FS) SelectResult {
+				return SelectExclude
 			},
 			err: "snapshot is empty",
 		},
@@ -1696,8 +1699,11 @@ func TestArchiverSnapshotSelect(t *testing.T) {
 				},
 				"other": TestFile{Content: "another file"},
 			},
-			selFn: func(item string, fi *fs.ExtendedFileInfo, _ fs.FS) bool {
-				return filepath.Ext(item) != ".txt"
+			selFn: func(item string, fi *fs.ExtendedFileInfo, _ fs.FS) SelectResult {
+				if filepath.Ext(item) != ".txt" {
+					return SelectInclude
+				}
+				return SelectExclude
 			},
 		},
 		{
@@ -1720,8 +1726,39 @@ func TestArchiverSnapshotSelect(t *testing.T) {
 				},
 				"other": TestFile{Content: "another file"},
 			},
-			selFn: func(item string, fi *fs.ExtendedFileInfo, fs fs.FS) bool {
-				return fs.Base(item) != "subdir"
+			selFn: func(item string, fi *fs.ExtendedFileInfo, fs fs.FS) SelectResult {
+				if fs.Base(item) != "subdir" {
+					return SelectInclude
+				}
+				return SelectExclude
+			},
+		},
+		{
+			name: "exclude-dir-contents",
+			src: TestDir{
+				"work": TestDir{
+					"foo":     TestFile{Content: "foo"},
+					"foo.txt": TestFile{Content: "foo text file"},
+					"subdir": TestDir{
+						"other":   TestFile{Content: "other in subdir"},
+						"bar.txt": TestFile{Content: "bar.txt in subdir"},
+					},
+				},
+				"other": TestFile{Content: "another file"},
+			},
+			want: TestDir{
+				"work": TestDir{
+					"foo":     TestFile{Content: "foo"},
+					"foo.txt": TestFile{Content: "foo text file"},
+					"subdir":  TestDir{},
+				},
+				"other": TestFile{Content: "another file"},
+			},
+			selFn: func(item string, fi *fs.ExtendedFileInfo, fs fs.FS) SelectResult {
+				if fs.Base(item) == "subdir" {
+					return SelectExcludeContents
+				}
+				return SelectInclude
 			},
 		},
 		{
@@ -1729,8 +1766,11 @@ func TestArchiverSnapshotSelect(t *testing.T) {
 			src: TestDir{
 				"foo": TestFile{Content: "foo"},
 			},
-			selFn: func(item string, fi *fs.ExtendedFileInfo, fs fs.FS) bool {
-				return fs.IsAbs(item)
+			selFn: func(item string, fi *fs.ExtendedFileInfo, fs fs.FS) SelectResult {
+				if fs.IsAbs(item) {
+					return SelectInclude
+				}
+				return SelectExclude
 			},
 		},
 	}
@@ -1782,11 +1822,14 @@ func TestArchiverSnapshotSelect(t *testing.T) {
 // listed literally, after resolveRelativeTargets) skips Select/SelectByName for
 // that path only, while descendants and expanded targets still obey Select.
 func TestArchiverExplicitBackupTarget(t *testing.T) {
-	includeExceptTxtFiles := func(item string, fi *fs.ExtendedFileInfo, _ fs.FS) bool {
+	includeExceptTxtFiles := func(item string, fi *fs.ExtendedFileInfo, _ fs.FS) SelectResult {
 		if fi.Mode.IsDir() {
-			return true
+			return SelectInclude
 		}
-		return filepath.Ext(item) != ".txt"
+		if filepath.Ext(item) != ".txt" {
+			return SelectInclude
+		}
+		return SelectExclude
 	}
 
 	var tests = []struct {
@@ -2826,4 +2869,501 @@ func TestDisappearedFile(t *testing.T) {
 		rtest.OK(t, err)
 		rtest.Assert(t, excluded, "testfile should have been excluded")
 	}
+}
+
+// mountpointFS wraps an fs.FS to override DeviceIDs for simulated mountpoints
+// and records any forbidden traversal into mountpoint contents.
+type mountpointFS struct {
+	fs.FS
+
+	defaultDev     uint64
+	deviceByPrefix []devicePrefix // ordered longest-prefix-first
+	forbidContents []string       // cleaned absolute paths whose contents must never be accessed
+
+	mu         sync.Mutex
+	violations []string
+}
+
+type devicePrefix struct {
+	prefix string
+	devID  uint64
+}
+
+func (m *mountpointFS) deviceIDFor(path string) uint64 {
+	abs, err := m.FS.Abs(path)
+	if err != nil {
+		return m.defaultDev
+	}
+	abs = m.FS.Clean(abs)
+	for _, dp := range m.deviceByPrefix {
+		if abs == dp.prefix || fs.HasPathPrefix(dp.prefix, abs) {
+			return dp.devID
+		}
+	}
+	return m.defaultDev
+}
+
+func (m *mountpointFS) recordViolation(msg string) {
+	m.mu.Lock()
+	m.violations = append(m.violations, msg)
+	m.mu.Unlock()
+}
+
+func (m *mountpointFS) isInsideForbidden(path string) bool {
+	abs, err := m.FS.Abs(path)
+	if err != nil {
+		return false
+	}
+	abs = m.FS.Clean(abs)
+	for _, dir := range m.forbidContents {
+		if abs != dir && fs.HasPathPrefix(dir, abs) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *mountpointFS) isForbiddenDir(path string) bool {
+	abs, err := m.FS.Abs(path)
+	if err != nil {
+		return false
+	}
+	abs = m.FS.Clean(abs)
+	for _, dir := range m.forbidContents {
+		if abs == dir {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *mountpointFS) Lstat(name string) (*fs.ExtendedFileInfo, error) {
+	if m.isInsideForbidden(name) {
+		m.recordViolation(fmt.Sprintf("Lstat(%q)", name))
+	}
+	fi, err := m.FS.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	cp := *fi
+	cp.DeviceID = m.deviceIDFor(name)
+	return &cp, nil
+}
+
+func (m *mountpointFS) OpenFile(name string, flag int, metadataOnly bool) (fs.File, error) {
+	if m.isInsideForbidden(name) {
+		m.recordViolation(fmt.Sprintf("OpenFile(%q, metadataOnly=%v)", name, metadataOnly))
+	}
+	if !metadataOnly && m.isForbiddenDir(name) {
+		m.recordViolation(fmt.Sprintf("OpenFile(%q, metadataOnly=false)", name))
+	}
+	f, err := m.FS.OpenFile(name, flag, metadataOnly)
+	if err != nil {
+		return nil, err
+	}
+	return &mountpointFile{File: f, mfs: m, name: name}, nil
+}
+
+type mountpointFile struct {
+	fs.File
+	mfs  *mountpointFS
+	name string
+}
+
+func (f *mountpointFile) MakeReadable() error {
+	if f.mfs.isForbiddenDir(f.name) {
+		f.mfs.recordViolation(fmt.Sprintf("MakeReadable(%q)", f.name))
+	}
+	return f.File.MakeReadable()
+}
+
+func (f *mountpointFile) Readdirnames(n int) ([]string, error) {
+	if f.mfs.isForbiddenDir(f.name) {
+		f.mfs.recordViolation(fmt.Sprintf("Readdirnames(%q)", f.name))
+	}
+	return f.File.Readdirnames(n)
+}
+
+func (f *mountpointFile) Stat() (*fs.ExtendedFileInfo, error) {
+	fi, err := f.File.Stat()
+	if err != nil {
+		return nil, err
+	}
+	cp := *fi
+	cp.DeviceID = f.mfs.deviceIDFor(f.name)
+	return &cp, nil
+}
+
+func TestArchiverOneFileSystemSkipsMountpoint(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Device IDs are not supported on Windows")
+	}
+
+	t.Run("mountpoint-under-target", func(t *testing.T) {
+		src := TestDir{
+			"test.txt": TestFile{Content: "hello"},
+			"mounted-fs": TestDir{
+				"foo": TestFile{Content: "foo"},
+				"bar": TestFile{Content: "bar"},
+				"subdir": TestDir{
+					"nested.txt": TestFile{Content: "nested"},
+				},
+				"nested-mount": TestDir{
+					"deep.txt": TestFile{Content: "deep"},
+				},
+			},
+		}
+
+		tempdir, repo := prepareTempdirRepoSrc(t, src)
+		back := rtest.Chdir(t, tempdir)
+		defer back()
+
+		absTempdir, err := filepath.Abs(".")
+		rtest.OK(t, err)
+		mountedDir := filepath.Join(absTempdir, "mounted-fs")
+		nestedMount := filepath.Join(mountedDir, "nested-mount")
+
+		mfs := &mountpointFS{
+			FS:         fs.NewLocal(),
+			defaultDev: 1,
+			deviceByPrefix: []devicePrefix{
+				{prefix: nestedMount, devID: 3},
+				{prefix: mountedDir, devID: 2},
+			},
+			forbidContents: []string{mountedDir},
+		}
+
+		trackedFS := fs.Track{FS: mfs}
+		targets := []string{"."}
+
+		rejectDev, err := RejectByDevice(targets, trackedFS)
+		rtest.OK(t, err)
+		sel := CombineRejects([]RejectFunc{rejectDev})
+
+		sc := NewScanner(trackedFS)
+		sc.Select = sel
+		var scanStats ScanStats
+		sc.Result = func(item string, s ScanStats) {
+			if item == "" {
+				scanStats = s
+			}
+		}
+		rtest.OK(t, sc.Scan(t.Context(), targets))
+		rtest.Equals(t, ScanStats{Files: 1, Dirs: 1, Bytes: 5}, scanStats)
+		if len(mfs.violations) > 0 {
+			t.Errorf("scanner traversed into mountpoint: %v", mfs.violations)
+		}
+
+		mfs.violations = nil
+		arch := New(repo, trackedFS, Options{})
+		arch.Select = sel
+
+		_, snapshotID, _, err := arch.Snapshot(t.Context(), targets, SnapshotOptions{Time: time.Now()})
+		rtest.OK(t, err)
+
+		if len(mfs.violations) > 0 {
+			t.Errorf("archiver traversed into mountpoint: %v", mfs.violations)
+		}
+
+		TestEnsureSnapshot(t, repo, snapshotID, TestDir{
+			"test.txt":   TestFile{Content: "hello"},
+			"mounted-fs": TestDir{},
+		})
+		checker.TestCheckRepo(t, repo)
+	})
+
+	t.Run("explicit-mountpoint-target", func(t *testing.T) {
+		src := TestDir{
+			"mounted-fs": TestDir{
+				"keep.txt": TestFile{Content: "keep"},
+				"submount": TestDir{
+					"skip.txt": TestFile{Content: "skip"},
+				},
+			},
+		}
+
+		tempdir, repo := prepareTempdirRepoSrc(t, src)
+		back := rtest.Chdir(t, tempdir)
+		defer back()
+
+		absTempdir, err := filepath.Abs(".")
+		rtest.OK(t, err)
+		mountedDir := filepath.Join(absTempdir, "mounted-fs")
+		submountDir := filepath.Join(mountedDir, "submount")
+
+		mfs := &mountpointFS{
+			FS:         fs.NewLocal(),
+			defaultDev: 1,
+			deviceByPrefix: []devicePrefix{
+				{prefix: submountDir, devID: 3},
+				{prefix: mountedDir, devID: 2},
+			},
+			forbidContents: []string{submountDir},
+		}
+
+		trackedFS := fs.Track{FS: mfs}
+		targets := []string{"mounted-fs"}
+
+		rejectDev, err := RejectByDevice(targets, trackedFS)
+		rtest.OK(t, err)
+		sel := CombineRejects([]RejectFunc{rejectDev})
+
+		sc := NewScanner(trackedFS)
+		sc.Select = sel
+		var scanStats ScanStats
+		sc.Result = func(item string, s ScanStats) {
+			if item == "" {
+				scanStats = s
+			}
+		}
+		rtest.OK(t, sc.Scan(t.Context(), targets))
+		rtest.Equals(t, ScanStats{Files: 1, Dirs: 2, Bytes: 4}, scanStats)
+		if len(mfs.violations) > 0 {
+			t.Errorf("scanner traversed into nested submount: %v", mfs.violations)
+		}
+
+		mfs.violations = nil
+		arch := New(repo, trackedFS, Options{})
+		arch.Select = sel
+
+		_, snapshotID, _, err := arch.Snapshot(t.Context(), targets, SnapshotOptions{Time: time.Now()})
+		rtest.OK(t, err)
+
+		if len(mfs.violations) > 0 {
+			t.Errorf("archiver traversed into nested submount: %v", mfs.violations)
+		}
+
+		TestEnsureSnapshot(t, repo, snapshotID, TestDir{
+			"mounted-fs": TestDir{
+				"keep.txt": TestFile{Content: "keep"},
+				"submount": TestDir{},
+			},
+		})
+		checker.TestCheckRepo(t, repo)
+	})
+
+	t.Run("multiple-targets-different-devices", func(t *testing.T) {
+		src := TestDir{
+			"root.txt": TestFile{Content: "root"},
+			"mounted-a": TestDir{
+				"a.txt": TestFile{Content: "aaa"},
+			},
+			"mounted-b": TestDir{
+				"b.txt": TestFile{Content: "bbb"},
+			},
+		}
+
+		tempdir, repo := prepareTempdirRepoSrc(t, src)
+		back := rtest.Chdir(t, tempdir)
+		defer back()
+
+		absTempdir, err := filepath.Abs(".")
+		rtest.OK(t, err)
+		mountedA := filepath.Join(absTempdir, "mounted-a")
+		mountedB := filepath.Join(absTempdir, "mounted-b")
+
+		mfs := &mountpointFS{
+			FS:         fs.NewLocal(),
+			defaultDev: 1,
+			deviceByPrefix: []devicePrefix{
+				{prefix: mountedA, devID: 2},
+				{prefix: mountedB, devID: 3},
+			},
+			forbidContents: []string{mountedB},
+		}
+
+		trackedFS := fs.Track{FS: mfs}
+		targets := []string{".", "mounted-a"}
+
+		rejectDev, err := RejectByDevice(targets, trackedFS)
+		rtest.OK(t, err)
+		sel := CombineRejects([]RejectFunc{rejectDev})
+
+		sc := NewScanner(trackedFS)
+		sc.Select = sel
+		var scanStats ScanStats
+		sc.Result = func(item string, s ScanStats) {
+			if item == "" {
+				scanStats = s
+			}
+		}
+		rtest.OK(t, sc.Scan(t.Context(), targets))
+		rtest.Equals(t, ScanStats{Files: 2, Dirs: 2, Bytes: 7}, scanStats)
+		if len(mfs.violations) > 0 {
+			t.Errorf("scanner traversed into unrequested mountpoint: %v", mfs.violations)
+		}
+
+		mfs.violations = nil
+		arch := New(repo, trackedFS, Options{})
+		arch.Select = sel
+
+		_, snapshotID, _, err := arch.Snapshot(t.Context(), targets, SnapshotOptions{Time: time.Now()})
+		rtest.OK(t, err)
+
+		if len(mfs.violations) > 0 {
+			t.Errorf("archiver traversed into unrequested mountpoint: %v", mfs.violations)
+		}
+
+		TestEnsureSnapshot(t, repo, snapshotID, TestDir{
+			"root.txt": TestFile{Content: "root"},
+			"mounted-a": TestDir{
+				"a.txt": TestFile{Content: "aaa"},
+			},
+			"mounted-b": TestDir{},
+		})
+		checker.TestCheckRepo(t, repo)
+	})
+
+	t.Run("exclude-if-present-overrides-mountpoint", func(t *testing.T) {
+		src := TestDir{
+			"keep.txt": TestFile{Content: "keep"},
+			"ignored": TestDir{
+				".nobackup": TestFile{Content: ""},
+				"mounted-fs": TestDir{
+					"secret.txt": TestFile{Content: "secret"},
+				},
+			},
+		}
+
+		tempdir, repo := prepareTempdirRepoSrc(t, src)
+		back := rtest.Chdir(t, tempdir)
+		defer back()
+
+		absTempdir, err := filepath.Abs(".")
+		rtest.OK(t, err)
+		mountedDir := filepath.Join(absTempdir, "ignored", "mounted-fs")
+
+		mfs := &mountpointFS{
+			FS:         fs.NewLocal(),
+			defaultDev: 1,
+			deviceByPrefix: []devicePrefix{
+				{prefix: mountedDir, devID: 2},
+			},
+			forbidContents: []string{mountedDir},
+		}
+
+		trackedFS := fs.Track{FS: mfs}
+		targets := []string{"."}
+
+		rejectDev, err := RejectByDevice(targets, trackedFS)
+		rtest.OK(t, err)
+		rejectTag, err := RejectIfPresent(".nobackup", func(msg string, args ...any) {
+			t.Errorf("unexpected warning: "+msg, args...)
+		})
+		rtest.OK(t, err)
+		sel := CombineRejects([]RejectFunc{rejectDev, rejectTag})
+
+		arch := New(repo, trackedFS, Options{})
+		arch.Select = sel
+
+		_, snapshotID, _, err := arch.Snapshot(t.Context(), targets, SnapshotOptions{Time: time.Now()})
+		rtest.OK(t, err)
+
+		if len(mfs.violations) > 0 {
+			t.Errorf("archiver traversed into mountpoint: %v", mfs.violations)
+		}
+
+		TestEnsureSnapshot(t, repo, snapshotID, TestDir{
+			"keep.txt": TestFile{Content: "keep"},
+			"ignored": TestDir{
+				".nobackup": TestFile{Content: ""},
+			},
+		})
+		checker.TestCheckRepo(t, repo)
+	})
+
+	t.Run("parent-snapshot-incremental", func(t *testing.T) {
+		src := TestDir{
+			"test.txt": TestFile{Content: "hello"},
+			"mounted-fs": TestDir{
+				"foo": TestFile{Content: "foo"},
+			},
+		}
+
+		tempdir, repo := prepareTempdirRepoSrc(t, src)
+		back := rtest.Chdir(t, tempdir)
+		defer back()
+
+		absTempdir, err := filepath.Abs(".")
+		rtest.OK(t, err)
+		mountedDir := filepath.Join(absTempdir, "mounted-fs")
+
+		mfs := &mountpointFS{
+			FS:         fs.NewLocal(),
+			defaultDev: 1,
+			deviceByPrefix: []devicePrefix{
+				{prefix: mountedDir, devID: 2},
+			},
+			forbidContents: []string{mountedDir},
+		}
+
+		trackedFS := fs.Track{FS: mfs}
+		targets := []string{"."}
+
+		rejectDev, err := RejectByDevice(targets, trackedFS)
+		rtest.OK(t, err)
+		sel := CombineRejects([]RejectFunc{rejectDev})
+
+		// First backup with -x
+		arch1 := New(repo, trackedFS, Options{})
+		arch1.Select = sel
+		sn1, _, sum1, err := arch1.Snapshot(t.Context(), targets, SnapshotOptions{Time: time.Now()})
+		rtest.OK(t, err)
+		rtest.Equals(t, uint(1), sum1.Dirs.New)
+		rtest.Equals(t, uint(0), sum1.Dirs.Changed)
+		rtest.Equals(t, uint(0), sum1.Dirs.Unchanged)
+		if len(mfs.violations) > 0 {
+			t.Errorf("first backup traversed into mountpoint: %v", mfs.violations)
+		}
+
+		// Second backup with -x and ParentSnapshot + SkipIfUnchanged
+		mfs.violations = nil
+		arch2 := New(repo, trackedFS, Options{})
+		arch2.Select = sel
+		sn2, _, sum2, err := arch2.Snapshot(t.Context(), targets, SnapshotOptions{
+			Time:            time.Now(),
+			ParentSnapshot:  sn1,
+			SkipIfUnchanged: true,
+		})
+		rtest.OK(t, err)
+		rtest.Assert(t, sn2 == nil, "expected unchanged snapshot to be skipped")
+		rtest.Equals(t, uint(0), sum2.Dirs.New)
+		rtest.Equals(t, uint(0), sum2.Dirs.Changed)
+		rtest.Equals(t, uint(1), sum2.Dirs.Unchanged)
+		if len(mfs.violations) > 0 {
+			t.Errorf("second backup traversed into mountpoint: %v", mfs.violations)
+		}
+
+		// Control: backup without -x (includes mountpoint contents), then backup with -x against that parent
+		mfsUnrestricted := &mountpointFS{
+			FS:         fs.NewLocal(),
+			defaultDev: 1,
+			deviceByPrefix: []devicePrefix{
+				{prefix: mountedDir, devID: 2},
+			},
+		}
+		archFull := New(repo, fs.Track{FS: mfsUnrestricted}, Options{})
+		snFull, _, _, err := archFull.Snapshot(t.Context(), targets, SnapshotOptions{Time: time.Now()})
+		rtest.OK(t, err)
+
+		mfs.violations = nil
+		arch3 := New(repo, trackedFS, Options{})
+		arch3.Select = sel
+		_, sn3ID, sum3, err := arch3.Snapshot(t.Context(), targets, SnapshotOptions{
+			Time:           time.Now(),
+			ParentSnapshot: snFull,
+		})
+		rtest.OK(t, err)
+		rtest.Equals(t, uint(0), sum3.Dirs.New)
+		rtest.Equals(t, uint(1), sum3.Dirs.Changed)
+		rtest.Equals(t, uint(0), sum3.Dirs.Unchanged)
+		if len(mfs.violations) > 0 {
+			t.Errorf("incremental -x backup traversed into mountpoint: %v", mfs.violations)
+		}
+		TestEnsureSnapshot(t, repo, sn3ID, TestDir{
+			"test.txt":   TestFile{Content: "hello"},
+			"mounted-fs": TestDir{},
+		})
+		checker.TestCheckRepo(t, repo)
+	})
 }
