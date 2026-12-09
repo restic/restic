@@ -1,0 +1,14 @@
+Bugfix: Preserve backslashes when splitting shell command options
+
+Previously, command-splitting for options such as `sftp.command`, `sftp.args`,
+`rclone.program`, `rclone.args`, and `--password-command` treated every
+unquoted backslash as an argument separator. On Windows, this split unquoted
+file paths like `C:\Users\...\backup_rsa.ppk` or `C:\Temp\restic_sftp.bat` into
+multiple broken arguments.
+
+Restic now preserves backslashes literally unless they escape a quote
+character, and keeps adjacent quoted and unquoted segments in the same
+argument.
+
+https://github.com/restic/restic/issues/1646
+https://github.com/restic/restic/pull/22235
