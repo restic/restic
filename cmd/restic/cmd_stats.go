@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -52,7 +53,7 @@ The modes are:
 * blobs-per-file: A combination of files-by-contents and raw-data.
 * info: Repository-wide overview combining all easily-accessible statistics.
   Reports unique files, used blobs, unused blobs, packfile status,
-  duplicate index entries and total/used/unused sizes.
+  and total/used/unused sizes.
 
 Refer to the online manual for more details about each mode.
 
@@ -84,12 +85,14 @@ Exit status is 12 if the password is incorrect.
 type StatsOptions struct {
 	// the mode of counting to perform (see consts for available modes)
 	countMode string
+	detailed  bool
 
 	data.SnapshotFilter
 }
 
 func (opts *StatsOptions) AddFlags(f *pflag.FlagSet) {
 	f.StringVar(&opts.countMode, "mode", countModeRestoreSize, "counting mode: restore-size (default), files-by-contents, blobs-per-file, raw-data or info")
+	f.BoolVar(&opts.detailed, "detailed", false, "detailed packfile analysts")
 	initMultiSnapshotFilter(f, &opts.SnapshotFilter, true)
 }
 
@@ -140,28 +143,27 @@ func runStats(ctx context.Context, opts StatsOptions, gopts global.Options, args
 	var snapshots data.Snapshots
 	if opts.countMode == countModeInfo {
 		// info mode: collect all snapshot roots, then do one data.StreamTrees
+		out := &infoStats{
+			uniqueFiles: make(map[fileID]uint64),
+		}
+
 		var roots restic.IDs
 		err := opts.SnapshotFilter.FindAll(ctx, snapshotLister, repo, nil, func(_ string, sn *data.Snapshot, err error) error {
 			if err != nil {
 				return err
 			}
 			roots = append(roots, *sn.Tree)
-			stats.SnapshotsCount++
+			out.General.SnapshotsCount++
 			return nil
 		})
 		if err != nil {
 			return err
 		}
 
-		out := &infoStats{
-			uniqueFiles: make(map[fileID]uint64),
-		}
-		out.General.SnapshotsCount = stats.SnapshotsCount
-
 		if err := out.statsInfoStreamTrees(ctx, repo, roots, stats); err != nil {
 			return err
 		}
-		return out.runStatsInfo(ctx, repo, stats, gopts, printer)
+		return out.runStatsInfo(ctx, repo, stats, gopts, opts, roots, printer)
 	}
 
 	err = opts.SnapshotFilter.FindAll(ctx, snapshotLister, repo, args, func(_ string, sn *data.Snapshot, err error) error {
@@ -195,7 +197,7 @@ func runStats(ctx context.Context, opts StatsOptions, gopts global.Options, args
 			if len(pbs) == 0 {
 				return fmt.Errorf("blob %v not found", blobHandle)
 			}
-			stats.TotalSize += uint64(pbs[0].CiphertextLength())
+			stats.SizeIndexedBlobs += uint64(pbs[0].CiphertextLength())
 			if repo.Config().Version >= 2 {
 				stats.TotalUncompressedSize += uint64(pbs[0].UncompressedCiphertextLength())
 				if pbs[0].IsCompressed() {
@@ -211,7 +213,7 @@ func runStats(ctx context.Context, opts StatsOptions, gopts global.Options, args
 		}
 		if stats.TotalUncompressedSize > 0 {
 			stats.CompressionProgress = float64(stats.TotalCompressedBlobsUncompressedSize) / float64(stats.TotalUncompressedSize) * 100
-			stats.CompressionSpaceSaving = (1 - float64(stats.TotalSize)/float64(stats.TotalUncompressedSize)) * 100
+			stats.CompressionSpaceSaving = (1 - float64(stats.SizeIndexedBlobs)/float64(stats.TotalUncompressedSize)) * 100
 		}
 	}
 	// stop progress bar to prevent mangled output
@@ -236,7 +238,7 @@ func runStats(ctx context.Context, opts StatsOptions, gopts global.Options, args
 	if stats.TotalUncompressedSize > 0 {
 		printer.S(" Total Uncompressed Size:  %-5s", ui.FormatBytes(stats.TotalUncompressedSize))
 	}
-	printer.S("              Total Size:  %-5s", ui.FormatBytes(stats.TotalSize))
+	printer.S("              Total Size:  %-5s", ui.FormatBytes(stats.SizeIndexedBlobs))
 	if stats.CompressionProgress > 0 {
 		printer.S("    Compression Progress:  %.2f%%", stats.CompressionProgress)
 	}
@@ -293,7 +295,7 @@ func statsWalkTree(repo restic.Loader, opts StatsOptions, stats *statsContainer,
 
 				if opts.countMode == countModeUniqueFilesByContents {
 					// simply count the size of each unique file (unique by contents only)
-					stats.TotalSize += node.Size
+					stats.SizeIndexedBlobs += node.Size
 					stats.TotalFileCount++
 				}
 				if opts.countMode == countModeBlobsPerFile {
@@ -317,7 +319,7 @@ func statsWalkTree(repo restic.Loader, opts StatsOptions, stats *statsContainer,
 
 							// count the blob's size, then add this blob by this
 							// file (path) so we don't double-count it
-							stats.TotalSize += uint64(blobSize)
+							stats.SizeIndexedBlobs += uint64(blobSize)
 							stats.fileBlobs[nodePath].Insert(blobID)
 							// this mode also counts total unique blob _references_ per file
 							stats.TotalBlobCount++
@@ -334,12 +336,12 @@ func statsWalkTree(repo restic.Loader, opts StatsOptions, stats *statsContainer,
 			stats.TotalFileCount++
 
 			if node.Links == 1 || node.Type == data.NodeTypeDir {
-				stats.TotalSize += node.Size
+				stats.SizeIndexedBlobs += node.Size
 			} else {
 				// if hardlinks are present only count each deviceID+inode once
 				if !hardLinkIndex.Has(node.Inode, node.DeviceID) || node.Inode == 0 {
 					hardLinkIndex.Add(node.Inode, node.DeviceID, struct{}{})
-					stats.TotalSize += node.Size
+					stats.SizeIndexedBlobs += node.Size
 				}
 			}
 		}
@@ -378,7 +380,7 @@ func verifyStatsInput(opts StatsOptions) error {
 // to collect information about it, as well as state needed
 // for a successful and efficient walk.
 type statsContainer struct {
-	TotalSize                            uint64  `json:"total_size"`
+	SizeIndexedBlobs                     uint64  `json:"total_size"`
 	TotalUncompressedSize                uint64  `json:"total_uncompressed_size,omitempty"`
 	TotalCompressedBlobsSize             uint64  `json:"-"`
 	TotalCompressedBlobsUncompressedSize uint64  `json:"-"`
@@ -432,20 +434,20 @@ type infoStats struct {
 
 	// Blob statistics from the index
 	Blobs struct {
-		TotalIndexedBlobs int    `json:"total_indexed_blobs"` // all entries in the index
-		TotalSize         uint64 `json:"total_size"`
-		UsedBlobs         int    `json:"used_blobs"` // referenced by snapshots
-		UsedSize          uint64 `json:"used_size"`
-		UnusedBlobs       int    `json:"unused_blobs,omitempty"` // in index but unreferenced
-		UnusedSize        uint64 `json:"unused_size,omitempty"`
-		DuplicateBlobRefs int    `json:"duplicate_blobs,omitempty"`
-		SizeDuplicates    uint64 `json:"size_duplicates,omitempty"`
-		TreeBlobs         int    `json:"tree_blobs"`
-		SizeTreeBlobs     uint64 `json:"tree_size"`
-		UcSizeTreeBlobs   uint64 `json:"uncompressed_size_tree_blobs,omitempty"`
-		DataBlobs         int    `json:"data_blobs"`
-		SizeDataBlobs     uint64 `json:"data_size"`
-		UcSizeDataBlobs   uint64 `json:"uncompressed_size_data_blobs,omitempty"`
+		CountIndexedBlobs int    `json:"count_indexed_blobs"` // all entries in the index
+		SizeIndexedBlobs  uint64 `json:"size_indexed_blobs"`
+		CountUsedBlobs    int    `json:"count_used_blobs"` // referenced by snapshots
+		SizeUsedBlobs     uint64 `json:"size_used_blobs"`
+		CountUnusedBlobs  int    `json:"count_unused_blobs,omitempty"`
+		SizeUnusedBlobs   uint64 `json:"size_unused_sblobs,omitempty"`
+		CountDuplicates   int    `json:"count_duplicate_blobs,omitempty"`
+		SizeDuplicates    uint64 `json:"size_duplicate_blobs,omitempty"`
+		CountTreeBlobs    int    `json:"count_tree_blobs"`
+		SizeTreeBlobs     uint64 `json:"size_tree_blobs"`
+		UcSizeTreeBlobs   uint64 `json:"size_uncompressed_tree_blobs,omitempty"`
+		CountDataBlobs    int    `json:"count_data_blobs"`
+		SizeDataBlobs     uint64 `json:"size_data_blobs"`
+		UcSizeDataBlobs   uint64 `json:"size_uncompressed_data_blobs,omitempty"`
 	} `json:"blobs"`
 
 	// nodes and trees
@@ -458,24 +460,21 @@ type infoStats struct {
 	} `json:"nodes"`
 
 	Packfiles struct {
-		TotalPackFiles        int    `json:"total_packfiles"`
-		CountTreePackfiles    int    `json:"tree_packfiles"`
-		SizeTreePackfiles     uint64 `json:"size_tree_packfiles"`
-		CountDataPackfiles    int    `json:"data_packfiles"`
-		SizeDataPackfiles     uint64 `json:"size_data_packfiles"`
-		CountFullPackfiles    int    `json:"full_packfiles"`
-		SizeFullPackfiles     uint64 `json:"size_full_packfiles"`
-		CountPartialPackfiles int    `json:"partial_packfiles,omitempty"`
-		SizeFullPartial       uint64 `json:"size_partial_packfiles,omitempty"` // size of partial packfile, all blobs
-	} `json:"packfiles"`
+		CountTotalPackFiles int    `json:"count_total_packfiles"`
+		SizeTotalPackFiles  uint64 `json:"size_total_packfiles,omitempty"`
+		CountTreePackfiles  int    `json:"count_tree_packfiles"`
+		SizeTreePackfiles   uint64 `json:"size_tree_packfiles"`
+		CountDataPackfiles  int    `json:"count_data_packfiles"`
+		SizeDataPackfiles   uint64 `json:"size_data_packfiles"`
 
-	// fully unused packfiles
-	FullyUnused struct {
-		FullyUnusedCount      int    `json:"unused_packfiles,omitempty"`
-		FullyUnusedBlobsCount int    `json:"unused_packfiles_blobs,omitempty"`
-		FullyUnusedPackSize   uint64 `json:"unused_packfiles_size,omitempty"`
-		FullyUnusedBlobsSize  uint64 `json:"unused_packfiles_blobs_size,omitempty"`
-	} `json:"fully_unused"`
+		// from prune.Plan.Stats()
+		CountUsedPackfiles    int    `json:"count_used_packfiles,omitempty"`
+		SizeUsedPackfiles     uint64 `json:"size_used_packfiles,omitempty"`
+		CountPartialPackfiles int    `json:"count_partial_packfiles,omitempty"`
+		SizePartialPackfiles  uint64 `json:"size_partial_packfiles,omitempty"`
+		FullyUnusedCount      int    `json:"count_unused_packfiles,omitempty"`
+		FullyUnusedPackSize   uint64 `json:"size_unused_packfiles_size,omitempty"`
+	} `json:"packfiles"`
 
 	// storage items
 	uniqueFiles    map[fileID]uint64
@@ -560,13 +559,13 @@ func (out *infoStats) printStats(printer restic.Printer) {
 	printer.S("")
 	printer.S("%-28s %8s  %12s %12s", "Type", "Count", "Compressed", "Uncompressed")
 	printer.S("%-28s %8d  %12s %12s", "indexed tree blobs",
-		out.Blobs.TreeBlobs, ui.FormatBytes(out.Blobs.SizeTreeBlobs),
+		out.Blobs.CountTreeBlobs, ui.FormatBytes(out.Blobs.SizeTreeBlobs),
 		ui.FormatBytes(out.Blobs.UcSizeTreeBlobs))
 	printer.S("%-28s %8d  %12s %12s", "indexed data blobs",
-		out.Blobs.DataBlobs, ui.FormatBytes(out.Blobs.SizeDataBlobs),
+		out.Blobs.CountDataBlobs, ui.FormatBytes(out.Blobs.SizeDataBlobs),
 		ui.FormatBytes(out.Blobs.UcSizeDataBlobs))
 	printer.S("%-28s %8d  %12s %12s", "indexed all  blobs",
-		out.Blobs.TreeBlobs+out.Blobs.DataBlobs,
+		out.Blobs.CountTreeBlobs+out.Blobs.CountDataBlobs,
 		ui.FormatBytes(out.Blobs.SizeTreeBlobs+out.Blobs.SizeDataBlobs),
 		ui.FormatBytes(out.Blobs.UcSizeTreeBlobs+out.Blobs.UcSizeDataBlobs))
 	if out.General.SizeSnapshots > 0 {
@@ -580,30 +579,30 @@ func (out *infoStats) printStats(printer restic.Printer) {
 		printer.S("%-28s %8d  %12s", "Index files",
 			out.General.CountIndexFiles, ui.FormatBytes(out.General.SizeIndexFiles))
 	}
-	printer.S("")
-	printer.S("Blobs (from index)")
+
+	printer.S("\nBlobs (from index)")
 	printer.S("%-28s %8d  %12s", "Used blobs",
-		out.Blobs.UsedBlobs, ui.FormatBytes(out.Blobs.UsedSize))
-	if out.Blobs.UnusedBlobs > 0 {
-		printer.S("%-28s %8d  %12s", "Unused blobs", out.Blobs.UnusedBlobs,
-			ui.FormatBytes(out.Blobs.UnusedSize))
+		out.Blobs.CountUsedBlobs, ui.FormatBytes(out.Blobs.SizeUsedBlobs))
+	if out.Blobs.CountUnusedBlobs > 0 {
+		printer.S("%-28s %8d  %12s", "Unused blobs", out.Blobs.CountUnusedBlobs,
+			ui.FormatBytes(out.Blobs.SizeUnusedBlobs))
 	}
-	if out.FullyUnused.FullyUnusedBlobsCount > 0 {
+	if out.Packfiles.FullyUnusedCount > 0 {
 		printer.S("%-28s %8d  %12s", "unreferenced blobs",
-			out.FullyUnused.FullyUnusedBlobsCount, ui.FormatBytes(out.FullyUnused.FullyUnusedBlobsSize))
+			out.Packfiles.FullyUnusedCount, ui.FormatBytes(out.Packfiles.FullyUnusedPackSize))
 	}
-	if out.Blobs.DuplicateBlobRefs > 0 {
+	if out.Blobs.CountDuplicates > 0 {
 		printer.S("%-28s %8d  %12s", "Unused duplicate",
-			out.Blobs.DuplicateBlobRefs, ui.FormatBytes(out.Blobs.SizeDuplicates))
+			out.Blobs.CountDuplicates, ui.FormatBytes(out.Blobs.SizeDuplicates))
 	}
-	if out.Blobs.UnusedBlobs+out.FullyUnused.FullyUnusedBlobsCount+out.Blobs.DuplicateBlobRefs > 0 {
-		unusedSize := out.Blobs.UnusedSize + out.FullyUnused.FullyUnusedBlobsSize + out.Blobs.SizeDuplicates
+	if out.Blobs.CountUnusedBlobs+out.Packfiles.FullyUnusedCount+out.Blobs.CountDuplicates > 0 {
+		unusedSize := out.Blobs.SizeUnusedBlobs + out.Packfiles.FullyUnusedPackSize + out.Blobs.SizeDuplicates
 		unusedRatio := 100 * float64(unusedSize) / float64(out.Blobs.SizeTreeBlobs+out.Blobs.SizeDataBlobs)
 		printer.S("%-28s %7.1f%%", "unused ratio", unusedRatio)
 	}
 
-	printer.S("")
-	printer.S("%-28s %8d", "all tree nodes", out.Nodes.CountNodes)
+	printer.S("\nNodes")
+	printer.S("%-28s %8d", "all nodes", out.Nodes.CountNodes)
 	printer.S("%-28s %8d", "all files", out.Nodes.CountAllFiles)
 	printer.S("%-28s %8d", "all directories", out.Nodes.CountAllDirs)
 	if out.Nodes.CountAllSymlinks > 0 {
@@ -613,31 +612,32 @@ func (out *infoStats) printStats(printer restic.Printer) {
 		printer.S("%-28s %8d", "all other node types", out.Nodes.CountAllOthers)
 	}
 
-	printer.S("")
-	printer.S("Files")
+	printer.S("\nFiles")
 	printer.S("%-28s %8d  %12s %12s",
 		"Unique (by contents)",
 		out.UniqueFiles.UniqueFilesByContents, "", ui.FormatBytes(out.UniqueFiles.SizeUniqueFiles))
 
-	printer.S("")
-	printer.S("Packfiles")
+	printer.S("\nPackfiles")
 	printer.S("%-28s %8d  %12s", "tree packfiles",
 		out.Packfiles.CountTreePackfiles, ui.FormatBytes(out.Packfiles.SizeTreePackfiles))
 	printer.S("%-28s %8d  %12s", "data packfiles",
 		out.Packfiles.CountDataPackfiles, ui.FormatBytes(out.Packfiles.SizeDataPackfiles))
-	if out.FullyUnused.FullyUnusedPackSize > 0 {
+	if out.Packfiles.FullyUnusedPackSize > 0 {
 		printer.S("%-28s %8d  %12s", "unreferenced packfiles",
-			out.FullyUnused.FullyUnusedCount, ui.FormatBytes(out.FullyUnused.FullyUnusedPackSize))
+			out.Packfiles.FullyUnusedCount, ui.FormatBytes(out.Packfiles.FullyUnusedPackSize))
+	}
+
+	if out.Packfiles.CountUsedPackfiles > 0 {
+		printer.S("%-28s %8d  %12s", "used packfiles",
+			out.Packfiles.CountUsedPackfiles, ui.FormatBytes(out.Packfiles.SizeUsedPackfiles))
 	}
 	if out.Packfiles.CountPartialPackfiles > 0 {
 		printer.S("%-28s %8d  %12s", "partially used packfiles",
-			out.Packfiles.CountPartialPackfiles, ui.FormatBytes(out.Packfiles.SizeFullPartial))
+			out.Packfiles.CountPartialPackfiles, ui.FormatBytes(out.Packfiles.SizePartialPackfiles))
 	}
-	printer.S("%-28s %8d  %12s", "fully used packfiles",
-		out.Packfiles.CountFullPackfiles, ui.FormatBytes(out.Packfiles.SizeFullPackfiles))
 
 	printer.S("%-28s %8d  %12s", "all packfiles",
-		out.Packfiles.TotalPackFiles, ui.FormatBytes(out.Packfiles.SizeTreePackfiles+out.Packfiles.SizeDataPackfiles))
+		out.Packfiles.CountTotalPackFiles, ui.FormatBytes(out.Packfiles.SizeTreePackfiles+out.Packfiles.SizeDataPackfiles))
 }
 
 // copied from intermal/repository/prune.go
@@ -653,78 +653,87 @@ type packInfoStats struct {
 // processIndexRecords walks the Master Index and separates blobs into
 // used / unused / duplicate.
 // It also make note of the encompassing packfile, counting duplicates as well
-func (out *infoStats) processIndexRecords(ctx context.Context, repo restic.Repository,
+func (out *infoStats) processIndexRecords(
+	ctx context.Context,
+	repo *repository.Repository,
 	stats *statsContainer,
+	opts StatsOptions,
+	usedBlobs restic.AssociatedBlobSet,
+	printer restic.Printer,
 ) error {
-	seenHandles := repo.NewAssociatedBlobSet()
+	//* I think it should be possible to plug in the interface to
+	popts := repository.PruneOptions{
+		DryRun: true,
+		MaxUnusedBytes: func(_ uint64) uint64 {
+			return math.MaxUint64
+		},
+	}
+
+	if opts.detailed {
+		noopPrinter := restic.NewNoopPrinter()
+		plan, err := repository.PlanPrune(ctx, popts, repo, func(ctx context.Context, repo restic.Repository, usedBlobs restic.FindBlobSet) error {
+			return getUsedBlobs(ctx, repo, usedBlobs, nil, noopPrinter)
+		}, noopPrinter)
+		if err != nil {
+			return err
+		}
+		stats := plan.Stats()
+		// used
+		out.Blobs.CountUsedBlobs = int(stats.Blobs.Used)
+		out.Blobs.SizeUsedBlobs = stats.Size.Used
+		out.Packfiles.CountUsedPackfiles = int(stats.Packs.Used)
+
+		// unused
+		out.Blobs.CountUnusedBlobs = int(stats.Blobs.Unused)
+		out.Blobs.SizeUnusedBlobs = stats.Size.Unused
+
+		// duplicates
+		out.Blobs.CountDuplicates = int(stats.Blobs.Duplicate)
+		out.Blobs.SizeDuplicates = stats.Size.Duplicate
+
+		// partial
+		out.Packfiles.CountPartialPackfiles = int(stats.Packs.PartlyUsed)
+
+		// unreferenced
+		out.Packfiles.FullyUnusedCount = int(stats.Packs.Unref)
+		out.Packfiles.FullyUnusedPackSize = stats.Size.Unref
+	}
+
 	indexPack := make(map[restic.ID]packInfoStats)
 	treePackfiles := restic.NewIDSet()
 	dataPackfiles := restic.NewIDSet()
-	err := repo.ListBlobs(ctx, func(pb restic.PackBlob) {
-		out.Blobs.TotalIndexedBlobs++
+	for pb := range repo.ListBlobs() {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		out.Blobs.CountIndexedBlobs++
 		stored := uint64(pb.CiphertextLength())
-		out.Blobs.TotalSize += stored
+		out.Blobs.SizeIndexedBlobs += stored
 
 		switch pb.Handle().Type {
 		case restic.TreeBlob:
-			out.Blobs.TreeBlobs++
+			out.Blobs.CountTreeBlobs++
 			out.Blobs.SizeTreeBlobs += stored
 			out.Blobs.UcSizeTreeBlobs += uint64(pb.UncompressedCiphertextLength())
 			treePackfiles.Insert(pb.PackID())
 		case restic.DataBlob:
-			out.Blobs.DataBlobs++
+			out.Blobs.CountDataBlobs++
 			out.Blobs.SizeDataBlobs += stored
 			out.Blobs.UcSizeDataBlobs += uint64(pb.UncompressedCiphertextLength())
 			dataPackfiles.Insert(pb.PackID())
 		}
 
-		ip := indexPack[pb.PackID()] // new empty packInfoStats entry
+		ip := indexPack[pb.PackID()]
 		if ip.tpe == restic.InvalidBlob {
+			// new empty packInfoStats entry
 			ip.tpe = pb.Handle().Type
 		}
-
-		alreadyThere := seenHandles.Has(pb.Handle())
-		if alreadyThere {
-			out.Blobs.DuplicateBlobRefs++
-			out.Blobs.SizeDuplicates += stored
-			ip.duplicateBlobs++
-			indexPack[pb.PackID()] = ip
-			return
-		}
-
-		if stats.blobs.Has(pb.Handle()) {
-			out.Blobs.UsedBlobs++
-			out.Blobs.UsedSize += stored
-			ip.usedBlobs++
-			ip.usedSize += stored
+		if usedBlobs.Has(pb.Handle()) {
+			ip.usedSize += uint64(stored)
 		} else {
-			out.Blobs.UnusedBlobs++
-			out.Blobs.UnusedSize += stored
-			ip.unusedBlobs++
-			ip.unusedSize += stored
+			ip.unusedSize += uint64(stored)
 		}
-		seenHandles.Insert(pb.Handle())
-
-		// update stats
 		indexPack[pb.PackID()] = ip
-	})
-	if err != nil {
-		return err
-	}
-
-	// classify packfile counts and sizes
-	for packID, ip := range indexPack {
-		packSize := uint64(out.packsFromIndex[packID])
-		if ip.unusedBlobs == 0 && ip.duplicateBlobs == 0 {
-			out.Packfiles.CountFullPackfiles++
-			out.Packfiles.SizeFullPackfiles += packSize
-		} else if ip.usedBlobs > 0 {
-			out.Packfiles.CountPartialPackfiles++
-			out.Packfiles.SizeFullPartial += packSize
-		} else {
-			out.FullyUnused.FullyUnusedCount++
-			out.FullyUnused.FullyUnusedPackSize += packSize
-		}
 	}
 
 	// size the tree and data packfiles
@@ -736,7 +745,19 @@ func (out *infoStats) processIndexRecords(ctx context.Context, repo restic.Repos
 	}
 	out.Packfiles.CountTreePackfiles = len(treePackfiles)
 	out.Packfiles.CountDataPackfiles = len(dataPackfiles)
-	out.Packfiles.TotalPackFiles = len(treePackfiles) + len(dataPackfiles)
+	out.Packfiles.CountTotalPackFiles = len(treePackfiles) + len(dataPackfiles)
+	out.Packfiles.SizeTotalPackFiles = out.Packfiles.SizeTreePackfiles + out.Packfiles.SizeDataPackfiles
+
+	for packID, ip := range indexPack {
+		// find all used/unused packfiles an sum up their sizes
+		packSize := uint64(out.packsFromIndex[packID])
+		switch {
+		case ip.unusedSize == 0 && ip.usedSize > 0:
+			out.Packfiles.SizeUsedPackfiles += packSize
+		case ip.unusedSize > 0 && ip.usedSize > 0:
+			out.Packfiles.SizePartialPackfiles += packSize
+		}
+	}
 
 	return nil
 }
@@ -745,8 +766,8 @@ func (out *infoStats) processIndexRecords(ctx context.Context, repo restic.Repos
 // every blob as used or unused, counts packfiles, accumulates sizes, and
 // prints the results.
 func (out *infoStats) runStatsInfo(ctx context.Context, repo restic.Repository,
-	stats *statsContainer, gopts global.Options,
-	printer restic.Printer,
+	stats *statsContainer, gopts global.Options, opts StatsOptions,
+	treeRoots []restic.ID, printer restic.Printer,
 ) error {
 
 	var err error
@@ -767,12 +788,21 @@ func (out *infoStats) runStatsInfo(ctx context.Context, repo restic.Repository,
 		}
 	}
 
-	out.packsFromIndex, err = repository.Size(ctx, repo, false)
+	usedBlobs := repo.NewAssociatedBlobSet()
+	noopPrinter := restic.NewNoopPrinter()
+	bar := noopPrinter.NewCounter("snapshots")
+	bar.SetMax(uint64(len(treeRoots)))
+	if err = data.FindUsedBlobs(ctx, repo, treeRoots, usedBlobs, bar); err != nil {
+		return err
+	}
+	bar.Done()
+	out.Blobs.CountUsedBlobs = usedBlobs.Len()
+	out.packsFromIndex, err = repository.PacksSize(ctx, repo.ListBlobs(), false)
 	if err != nil {
 		return err
 	}
 
-	if err = out.processIndexRecords(ctx, repo, stats); err != nil {
+	if err = out.processIndexRecords(ctx, repo.(*repository.Repository), stats, opts, usedBlobs, printer); err != nil {
 		return err
 	}
 
