@@ -219,9 +219,8 @@ Creating new repository on a Synology NAS via sftp fails
 
 For using restic with a Synology NAS via sftp, please make sure that the
 specified path is absolute, it must start with a slash (``/``). Synology NAS
-expose a different directory structure via sftp than on the device itself, and
-resolve relative paths inconsistently. A wrong path can show up in different
-ways, for example:
+expose a different directory structure via sftp than on the device itself. A
+wrong path can show up in different ways, for example:
 
 Creating a new repository fails, although you can log into the NAS via SSH and
 see that the directory structure is there:
@@ -255,6 +254,13 @@ The following may work:
 
     $ restic -r sftp:user@nas:/restic-repo init
     $ restic -r sftp://user@nas//restic-repo snapshots
+
+The second slash has been reported to fix the lock removal error above. It does
+not help if ``init`` fails with a ``Chmod`` error while saving the key file even
+though the path is absolute, for example ``Chmod [...]: file does not exist``.
+That error has been reported on a Synology NAS and on a Windows sftp server
+using ``ChrootDirectory``, see
+`issue #3892 <https://github.com/restic/restic/issues/3892#issuecomment-7393547750>`__.
 
 Why does restic perform so poorly on Windows?
 ---------------------------------------------
