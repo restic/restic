@@ -1,8 +1,6 @@
 package rechunker
 
 import (
-	"context"
-	"fmt"
 	"testing"
 
 	"github.com/restic/chunker"
@@ -128,18 +126,14 @@ func TestRechunker(t *testing.T) {
 	// compare dstTestsRepo (rechunker result) vs dstWantsRepo (reference result)
 	// 1) check if all expected data blobs are stored
 	t.Run("data blob verification", func(t *testing.T) {
-		inCtx, stop := context.WithCancelCause(t.Context())
-		err := dstWantsRepo.ListBlobs(inCtx, func(pb restic.PackBlob) {
+		for pb := range dstWantsRepo.ListBlobs() {
 			h := pb.Handle()
 			if h.Type == restic.DataBlob {
 				_, found := dstTestsRepo.LookupBlobSize(h)
 				if !found {
-					stop(fmt.Errorf("blob %v expected but not found", h.ID.Str()))
+					t.Errorf("blob %v expected but not found", h.ID.Str())
 				}
 			}
-		})
-		if err != nil {
-			t.Error(err)
 		}
 	})
 
