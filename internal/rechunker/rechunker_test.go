@@ -129,11 +129,12 @@ func TestRechunker(t *testing.T) {
 	// 1) check if all expected data blobs are stored
 	t.Run("data blob verification", func(t *testing.T) {
 		inCtx, stop := context.WithCancelCause(t.Context())
-		err := dstWantsRepo.ListBlobs(inCtx, func(pb restic.PackedBlob) {
-			if pb.Type == restic.DataBlob {
-				_, found := dstTestsRepo.LookupBlobSize(restic.DataBlob, pb.ID)
+		err := dstWantsRepo.ListBlobs(inCtx, func(pb restic.PackBlob) {
+			h := pb.Handle()
+			if h.Type == restic.DataBlob {
+				_, found := dstTestsRepo.LookupBlobSize(h)
 				if !found {
-					stop(fmt.Errorf("blob %v expected but not found", pb.ID.Str()))
+					stop(fmt.Errorf("blob %v expected but not found", h.ID.Str()))
 				}
 			}
 		})

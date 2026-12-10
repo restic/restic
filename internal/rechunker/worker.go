@@ -200,7 +200,7 @@ func (r *BlobSequenceReader) Read(p []byte) (n int, err error) {
 		}
 
 		// bring the blob data from backend
-		r.data, err = r.downloader.LoadBlob(r.ctx, restic.DataBlob, r.blobs[0], r.buf)
+		r.data, err = r.downloader.LoadBlob(r.ctx, restic.BlobHandle{ID: r.blobs[0], Type: restic.DataBlob}, r.buf)
 		if err != nil {
 			return 0, err
 		}

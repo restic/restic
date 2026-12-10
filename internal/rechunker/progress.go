@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/restic/restic/internal/restic"
 	"github.com/restic/restic/internal/ui"
 	"github.com/restic/restic/internal/ui/progress"
 )
@@ -18,12 +19,12 @@ type Progress struct {
 	bytesProcessed uint64
 	bytesTotal     uint64
 
-	printer progress.Printer
+	printer restic.Printer
 	term    ui.Terminal
 	show    bool
 }
 
-func NewProgress(term ui.Terminal, printer progress.Printer, interval time.Duration) *Progress {
+func NewProgress(term ui.Terminal, printer restic.Printer, interval time.Duration) *Progress {
 	p := &Progress{
 		term:    term,
 		printer: printer,

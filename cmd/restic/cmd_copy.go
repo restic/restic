@@ -224,7 +224,7 @@ func runCopy(ctx context.Context, opts CopyOptions, gopts global.Options, args [
 		progress := rechunker.NewProgress(
 			term,
 			printer,
-			ui.CalculateProgressInterval(!gopts.Quiet, gopts.JSON, term.CanUpdateStatus()),
+			progress.CalculateProgressInterval(!gopts.Quiet, gopts.JSON, term.CanUpdateStatus()),
 		)
 		if err := rechunkCopy(ctx, srcRepo, dstRepo, selectedSnapshots, rechnker, printer, progress, opts.AddTags.Flatten()); err != nil {
 			return err
@@ -412,17 +412,19 @@ func copySaveSnapshot(ctx context.Context, sn *data.Snapshot, dstRepo restic.Rep
 	return nil
 }
 
-func rechunkCopy(ctx context.Context, srcRepo, dstRepo restic.Repository, selectedSnapshots iter.Seq[*data.Snapshot],
-	rechnker *rechunker.Rechunker, printer progress.Printer, progress *rechunker.Progress, tags data.TagList) error {
+func rechunkCopy(ctx context.Context, srcRepo, dstRepo restic.Repository, selectedSnapshots iter.Seq2[*data.Snapshot, error],
+	rechnker *rechunker.Rechunker, printer restic.Printer, progress *rechunker.Progress, tags data.TagList) error {
 	printer.V("Gathering snapshots...")
 	var snapshots []*data.Snapshot
 	var rootTrees restic.IDs
 	debug.Log("Gathering root trees from selectedSnapshots()")
-	selectedSnapshots(func(sn *data.Snapshot) bool {
+	for sn, err := range selectedSnapshots {
+		if err != nil {
+			return err
+		}
 		snapshots = append(snapshots, sn)
 		rootTrees = append(rootTrees, *sn.Tree)
-		return true
-	})
+	}
 
 	printer.V("Scanning files to process... ")
 	debug.Log("Running Plan()")

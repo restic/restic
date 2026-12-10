@@ -97,12 +97,12 @@ func NewBlobCache(ctx context.Context, wg *errgroup.Group, cfg BlobCacheConfig) 
 	return c
 }
 
-type blobMap = map[restic.ID][]byte
-type downloadFn func(packID restic.ID, blobs []restic.Blob) (blobMap, error)
+type blobBucket = map[restic.ID][]byte
+type downloadFn func(packID restic.ID, blobs []restic.BlobHandle) (blobBucket, error)
 
 func createDownloadFn(ctx context.Context, repo PackLoader) downloadFn {
-	return func(packID restic.ID, blobs []restic.Blob) (blobMap, error) {
-		bm := blobMap{}
+	return func(packID restic.ID, blobs []restic.BlobHandle) (blobBucket, error) {
+		bb := blobBucket{}
 		err := repo.LoadBlobsFromPack(ctx, packID, blobs,
 			func(blob restic.BlobHandle, buf []byte, err error) error {
 				if err != nil {
@@ -110,14 +110,14 @@ func createDownloadFn(ctx context.Context, repo PackLoader) downloadFn {
 				}
 				newBuf := make([]byte, len(buf))
 				copy(newBuf, buf)
-				bm[blob.ID] = newBuf
+				bb[blob.ID] = newBuf
 
 				return nil
 			})
 		if err != nil {
-			return blobMap{}, err
+			return blobBucket{}, err
 		}
-		return bm, nil
+		return bb, nil
 	}
 }
 
@@ -142,7 +142,7 @@ func (c *BlobCache) startDownloaders(ctx context.Context, numDownloaders int,
 			// ensure those blobs are queued,
 			// and pop the pack from the waiting set
 			c.mu.Lock()
-			var filtered []restic.Blob
+			var filtered []restic.BlobHandle
 			for _, blob := range c.idx.PackToBlobs(packID) {
 				ignored := c.ignored.Has(blob.ID)
 				ready := c.c.Contains(blob.ID)
@@ -379,8 +379,8 @@ type BlobLoaderWithCache struct {
 	cache *BlobCache
 }
 
-func (l *BlobLoaderWithCache) LoadBlob(ctx context.Context, _ restic.BlobType, id restic.ID, buf []byte) ([]byte, error) {
-	blob, ch := l.cache.Get(ctx, id, buf)
+func (l *BlobLoaderWithCache) LoadBlob(ctx context.Context, h restic.BlobHandle, buf []byte) ([]byte, error) {
+	blob, ch := l.cache.Get(ctx, h.ID, buf)
 	if blob == nil { // wait for blob to be downloaded
 		select {
 		case <-ctx.Done():
@@ -392,7 +392,7 @@ func (l *BlobLoaderWithCache) LoadBlob(ctx context.Context, _ restic.BlobType, i
 }
 
 type PackLoader interface {
-	LoadBlobsFromPack(context.Context, restic.ID, []restic.Blob, func(restic.BlobHandle, []byte, error) error) error
+	LoadBlobsFromPack(context.Context, restic.ID, []restic.BlobHandle, func(restic.BlobHandle, []byte, error) error) error
 }
 
 func WrapWithCache(ctx context.Context, wg *errgroup.Group, cfg BlobCacheConfig) (*BlobLoaderWithCache, *BlobCache) {

@@ -42,10 +42,10 @@ type ChunkedFile struct {
 }
 
 type Index interface {
-	BlobSize(blobID restic.ID) (size uint)              // blob ID -> blob size
-	BlobToPack(blobID restic.ID) (packID restic.ID)     // blob ID -> pack ID
-	PackToBlobs(packID restic.ID) (blobs []restic.Blob) // pack ID -> list of blobs to be loaded from the pack
-	Packs() (packIDs restic.IDSet)                      // set of all pack IDs
+	BlobSize(blobID restic.ID) (size uint)                    // blob ID -> blob size
+	BlobToPack(blobID restic.ID) (packID restic.ID)           // blob ID -> pack ID
+	PackToBlobs(packID restic.ID) (blobs []restic.BlobHandle) // pack ID -> list of blobs to be loaded from the pack
+	Packs() (packIDs restic.IDSet)                            // set of all pack IDs
 }
 
 func NewRechunker(cfg Config) *Rechunker {
@@ -86,7 +86,7 @@ func gatherFileContents(ctx context.Context, repo restic.Loader, rootTrees resti
 	visitedTrees := restic.NewIDSet()
 
 	// Stream through all subtrees in target rootTrees and gather all distinct file Contents
-	err = data.StreamTrees(ctx, repo, rootTrees, nil, func(id restic.ID) bool {
+	err = data.StreamTrees(ctx, repo, rootTrees, restic.NoopCounter, func(id restic.ID) bool {
 		visited := visitedTrees.Has(id)
 		visitedTrees.Insert(id)
 		return visited
@@ -130,9 +130,9 @@ func gatherFileContents(ctx context.Context, repo restic.Loader, rootTrees resti
 }
 
 type index struct {
-	blobSize map[restic.ID]uint          // blob ID -> blob size
-	blobIdx  map[restic.ID]restic.ID     // blob ID -> pack ID
-	packIdx  map[restic.ID][]restic.Blob // pack ID -> list of blobs to be loaded from the pack
+	blobSize map[restic.ID]uint                // blob ID -> blob size
+	blobIdx  map[restic.ID]restic.ID           // blob ID -> pack ID
+	packIdx  map[restic.ID][]restic.BlobHandle // pack ID -> list of blobs to be loaded from the pack
 }
 
 func (i *index) BlobSize(id restic.ID) uint {
@@ -143,7 +143,7 @@ func (i *index) BlobToPack(id restic.ID) restic.ID {
 	return i.blobIdx[id]
 }
 
-func (i *index) PackToBlobs(id restic.ID) []restic.Blob {
+func (i *index) PackToBlobs(id restic.ID) []restic.BlobHandle {
 	return i.packIdx[id]
 }
 
@@ -155,7 +155,7 @@ func (i *index) Packs() restic.IDSet {
 	return ids
 }
 
-func createIndex(filesList []*ChunkedFile, lookupBlob func(t restic.BlobType, id restic.ID) []restic.PackedBlob) (Index, error) {
+func createIndex(filesList []*ChunkedFile, lookupBlob func(restic.BlobHandle) []restic.PackBlob) (Index, error) {
 	// collect blob usage info
 	blobCount := map[restic.ID]int{}
 	for _, file := range filesList {
@@ -172,17 +172,17 @@ func createIndex(filesList []*ChunkedFile, lookupBlob func(t restic.BlobType, id
 	// build blob lookup info
 	blobSize := map[restic.ID]uint{}
 	blobIdx := map[restic.ID]restic.ID{}
-	packIdx := map[restic.ID][]restic.Blob{}
+	packIdx := map[restic.ID][]restic.BlobHandle{}
 	for blob := range blobCount {
-		packs := lookupBlob(restic.DataBlob, blob)
+		packs := lookupBlob(restic.BlobHandle{ID: blob, Type: restic.DataBlob})
 		if len(packs) == 0 {
 			return nil, fmt.Errorf("can't find blob from source repo: %v", blob)
 		}
 		pb := packs[0]
 
-		blobSize[pb.Blob.ID] = pb.DataLength()
-		blobIdx[pb.Blob.ID] = pb.PackID
-		packIdx[pb.PackID] = append(packIdx[pb.PackID], pb.Blob)
+		blobSize[pb.Handle().ID] = pb.PlaintextLength()
+		blobIdx[pb.Handle().ID] = pb.PackID()
+		packIdx[pb.PackID()] = append(packIdx[pb.PackID()], pb.Handle())
 	}
 
 	idx := &index{
