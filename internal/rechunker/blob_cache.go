@@ -3,6 +3,7 @@ package rechunker
 import (
 	"context"
 	"fmt"
+	"math"
 	"sync"
 
 	"github.com/hashicorp/golang-lru/v2/simplelru"
@@ -82,7 +83,7 @@ func NewBlobCache(ctx context.Context, wg *errgroup.Group, cfg BlobCacheConfig) 
 		c.changeStreamDone = make(chan struct{})
 	}
 
-	lru, err := simplelru.NewLRU(cfg.size, func(_ restic.ID, v []byte) {
+	lru, err := simplelru.NewLRU(math.MaxInt, func(_ restic.ID, v []byte) {
 		c.free += cap(v) + overhead
 	})
 	if err != nil {
