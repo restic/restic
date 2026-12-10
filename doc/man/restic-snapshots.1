@@ -35,7 +35,7 @@ Exit status is 12 if the password is incorrect.
 
 .PP
 \fB-H\fP, \fB--host\fP=[]
-	only consider snapshots for this \fBhost\fR (can be specified multiple times) (default: $RESTIC_HOST)
+	only consider snapshots for this \fBhost\fR (can be specified multiple times, use empty string to unset default value) (default: $RESTIC_HOST)
 
 .PP
 \fB--latest\fP=0
@@ -56,7 +56,7 @@ Exit status is 12 if the password is incorrect.
 
 .PP
 \fB--cache-dir\fP=""
-	set the cache \fBdirectory\fR\&. (default: use system default cache directory)
+	set the cache \fBdirectory\fR\&. (default: use system default cache directory or $RESTIC_CACHE_DIR)
 
 .PP
 \fB--cleanup-cache\fP[=false]
@@ -64,11 +64,11 @@ Exit status is 12 if the password is incorrect.
 
 .PP
 \fB--compression\fP=auto
-	compression mode (only available for repository format version 2), one of (auto|off|max) (default: $RESTIC_COMPRESSION)
+	compression mode (only available for repository format version 2), one of (auto|off|fastest|better|max) (default: $RESTIC_COMPRESSION)
 
 .PP
 \fB--http-user-agent\fP=""
-	set a http user agent for outgoing http requests
+	set a http user agent for outgoing http requests (default: $RESTIC_HTTP_USER_AGENT)
 
 .PP
 \fB--insecure-no-password\fP[=false]

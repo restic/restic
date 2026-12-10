@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/restic/restic/internal/debug"
 	"github.com/restic/restic/internal/restic"
+	"github.com/restic/restic/internal/ui"
 )
 
 // Snapshot is the state of a resource at one point in time.
@@ -118,7 +120,7 @@ func ForAllSnapshots(ctx context.Context, be restic.Lister, loader restic.Loader
 
 func (sn Snapshot) String() string {
 	return fmt.Sprintf("snapshot %s of %v at %s by %s@%s",
-		sn.id.Str(), sn.Paths, sn.Time, sn.Username, sn.Hostname)
+		sn.id.Str(), ui.QuoteSlice(sn.Paths), sn.Time, ui.Quote(sn.Username), ui.Quote(sn.Hostname))
 }
 
 // ID returns the snapshot's ID.
@@ -138,7 +140,7 @@ func (sn *Snapshot) fillUserInfo() error {
 	return err
 }
 
-// AddTags adds the given tags to the snapshots tags, preventing duplicates.
+// AddTags adds the given tags to the snapshot's tags, preventing duplicates.
 // It returns true if any changes were made.
 func (sn *Snapshot) AddTags(addTags []string) (changed bool) {
 nextTag:
@@ -154,7 +156,7 @@ nextTag:
 	return
 }
 
-// RemoveTags removes the given tags from the snapshots tags and
+// RemoveTags removes the given tags from the snapshot's tags and
 // returns true if any changes were made.
 func (sn *Snapshot) RemoveTags(removeTags []string) (changed bool) {
 	for _, remove := range removeTags {
@@ -174,19 +176,18 @@ func (sn *Snapshot) RemoveTags(removeTags []string) (changed bool) {
 }
 
 func (sn *Snapshot) hasTag(tag string) bool {
-	for _, snTag := range sn.Tags {
-		if tag == snTag {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(sn.Tags, tag)
 }
 
-// HasTags returns true if the snapshot has all the tags in l.
+// HasTags returns true if the snapshot has all the tags in l. The empty tag
+// only matches a snapshot without any tags.
 func (sn *Snapshot) HasTags(l []string) bool {
 	for _, tag := range l {
-		if tag == "" && len(sn.Tags) == 0 {
-			return true
+		if tag == "" {
+			if len(sn.Tags) != 0 {
+				return false
+			}
+			continue // Continue here to ensure that any other tag in `l` will result in no match.
 		}
 		if !sn.hasTag(tag) {
 			return false
@@ -240,13 +241,7 @@ func (sn *Snapshot) HasHostname(hostnames []string) bool {
 		return true
 	}
 
-	for _, hostname := range hostnames {
-		if sn.Hostname == hostname {
-			return true
-		}
-	}
-
-	return false
+	return slices.Contains(hostnames, sn.Hostname)
 }
 
 // Snapshots is a list of snapshots.

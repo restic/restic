@@ -1,0 +1,7 @@
+Enhancement: Handle missing pack files in `repair packs`
+
+Missing and damaged pack files previously required separate approaches
+to fix a repository. Both cases can now be handled by the `repair packs`
+command, which removes missing pack files from the repository index.
+
+https://github.com/restic/restic/pull/21845

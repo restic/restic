@@ -5,9 +5,13 @@ package fuse
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"math/rand"
 	"os"
+	"sort"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -68,8 +72,7 @@ func loadTree(t testing.TB, repo restic.Loader, id restic.ID) data.TreeNodeItera
 func TestFuseFile(t *testing.T) {
 	repo := repository.TestRepository(t)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	timestamp, err := time.Parse(time.RFC3339, "2017-01-24T10:42:56+01:00")
 	rtest.OK(t, err)
@@ -90,11 +93,11 @@ func TestFuseFile(t *testing.T) {
 		memfile  []byte
 	)
 	for _, id := range content {
-		size, found := repo.LookupBlobSize(restic.DataBlob, id)
+		size, found := repo.LookupBlobSize(restic.BlobHandle{Type: restic.DataBlob, ID: id})
 		rtest.Assert(t, found, "Expected to find blob id %v", id)
 		filesize += uint64(size)
 
-		buf, err := repo.LoadBlob(context.TODO(), restic.DataBlob, id, nil)
+		buf, err := repo.LoadBlob(context.TODO(), restic.BlobHandle{Type: restic.DataBlob, ID: id}, nil)
 		rtest.OK(t, err)
 
 		if len(buf) != int(size) {
@@ -133,7 +136,7 @@ func TestFuseFile(t *testing.T) {
 	rtest.Equals(t, node.Size, attr.Size)
 	rtest.Equals(t, (node.Size/uint64(attr.BlockSize))+1, attr.Blocks)
 
-	for i := 0; i < 200; i++ {
+	for i := range 200 {
 		offset := rand.Intn(int(filesize))
 		length := rand.Intn(int(filesize)-offset) + 100
 
@@ -163,7 +166,7 @@ func TestFuseDir(t *testing.T) {
 	}
 	parentInode := inodeFromName(0, "parent")
 	inode := inodeFromName(1, "foo")
-	d, err := newDir(root, func() {}, inode, parentInode, node)
+	d, err := newDir(root, func() {}, inode, parentInode, node, "")
 	rtest.OK(t, err)
 
 	// don't open the directory as that would require setting up a proper tree blob
@@ -246,6 +249,39 @@ func TestStableNodeObjects(t *testing.T) {
 	testStableLookup(t, dir, "file-2")
 }
 
+func TestSnapshotsDirLatestSymlinkUpdatesAfterReload(t *testing.T) {
+	repo := repository.TestRepository(t)
+	timeTemplate := "2006-01-02T15:04:05"
+
+	firstTime, err := time.Parse(time.RFC3339, "2017-01-24T10:42:56Z")
+	rtest.OK(t, err)
+	secondTime := firstTime.Add(time.Hour)
+
+	data.TestCreateSnapshot(t, repo, firstTime, 0)
+	root := NewRoot(repo, Config{
+		TimeTemplate:  timeTemplate,
+		PathTemplates: []string{"snapshots/%T"},
+	})
+
+	snapshotsDir := testStableLookup(t, root, "snapshots")
+	rtest.Equals(t, firstTime.Format(timeTemplate), readLatestTarget(t, snapshotsDir))
+
+	data.TestCreateSnapshot(t, repo, secondTime, 0)
+	root.SnapshotsDir.dirStruct.lastCheck = time.Now().Add(-2 * minSnapshotsReloadTime)
+
+	rtest.Equals(t, secondTime.Format(timeTemplate), readLatestTarget(t, snapshotsDir))
+}
+
+func readLatestTarget(t testing.TB, node fs.Node) string {
+	t.Helper()
+
+	latest, err := node.(fs.NodeStringLookuper).Lookup(context.TODO(), "latest")
+	rtest.OK(t, err)
+	target, err := latest.(fs.NodeReadlinker).Readlink(context.TODO(), nil)
+	rtest.OK(t, err)
+	return target
+}
+
 // Test reporting of fuse.Attr.Blocks in multiples of 512.
 func TestBlocks(t *testing.T) {
 	root := &Root{}
@@ -274,6 +310,28 @@ func TestBlocks(t *testing.T) {
 			rtest.OK(t, err)
 			rtest.Equals(t, c.blocks, a.Blocks)
 		}
+	}
+}
+
+// Windows (and other non-POSIX) backups may store a link count of 0; FUSE
+// must still report a positive nlink so tools that validate stat() (e.g.
+// Samba) accept the file.
+func TestFileAttrNlink(t *testing.T) {
+	root := &Root{}
+	for _, tc := range []struct {
+		links uint64
+		want  uint32
+	}{
+		{0, 1},
+		{1, 1},
+		{42, 42},
+	} {
+		t.Run(fmt.Sprintf("links_%d", tc.links), func(t *testing.T) {
+			f := &file{root: root, node: &data.Node{Links: tc.links}}
+			var a fuse.Attr
+			rtest.OK(t, f.Attr(context.TODO(), &a))
+			rtest.Equals(t, tc.want, a.Nlink)
+		})
 	}
 }
 
@@ -323,6 +381,54 @@ func TestLink(t *testing.T) {
 
 	err = lnk.Getxattr(context.TODO(), &fuse.GetxattrRequest{Name: "invalid"}, nil)
 	rtest.Assert(t, err != nil, "missing error on reading invalid xattr")
+}
+
+func TestFuseDirSkipsUnorderedNodes(t *testing.T) {
+	repo := repository.TestRepository(t)
+	ctx := t.Context()
+
+	var rootID restic.ID
+	rtest.OK(t, repo.WithBlobUploader(ctx, func(ctx context.Context, uploader restic.BlobSaverWithAsync) error {
+		rootID = data.TestSaveUnorderedSampleTree(t, ctx, uploader)
+		return nil
+	}))
+
+	root := &Root{repo: repo, blobCache: bloblru.New(blobCacheSize)}
+
+	d, err := newDir(root, func() {}, 1, 1, &data.Node{
+		Name:    "snap",
+		Type:    data.NodeTypeDir,
+		Subtree: &rootID,
+	}, "/")
+	rtest.OK(t, err)
+
+	entries, err := d.ReadDirAll(ctx)
+	rtest.OK(t, err)
+	var names []string
+	for _, entry := range entries {
+		if entry.Name == "." || entry.Name == ".." {
+			continue
+		}
+		names = append(names, entry.Name)
+	}
+	sort.Strings(names)
+	rtest.Equals(t, []string{"m", "sub", "z"}, names)
+
+	_, err = d.Lookup(ctx, "a")
+	rtest.Assert(t, errors.Is(err, syscall.ENOENT), "unordered file was exposed: %v", err)
+
+	sub, err := d.Lookup(ctx, "sub")
+	rtest.OK(t, err)
+	subEntries, err := sub.(fs.HandleReadDirAller).ReadDirAll(ctx)
+	rtest.OK(t, err)
+	var subNames []string
+	for _, entry := range subEntries {
+		if entry.Name == "." || entry.Name == ".." {
+			continue
+		}
+		subNames = append(subNames, entry.Name)
+	}
+	rtest.Equals(t, []string{"m"}, subNames)
 }
 
 var sink uint64

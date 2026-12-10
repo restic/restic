@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"runtime"
 
 	"io"
 	"iter"
@@ -24,8 +25,9 @@ import (
 var ErrTreeNotOrdered = errors.New("nodes are not ordered or duplicate")
 
 type treeIterator struct {
-	dec     json.Decoder
-	started bool
+	dec       json.Decoder
+	started   bool
+	nodesNull bool
 }
 
 type NodeOrError struct {
@@ -66,6 +68,36 @@ func NewTreeNodeIterator(rd io.Reader) (TreeNodeIterator, error) {
 	}, nil
 }
 
+// EnforceTreeOrder wraps a TreeNodeIterator to only yield nodes in strictly
+// increasing name order. Out of order items are returned with a ErrTreeNotOrdered
+// error, which will not terminate the iterator.
+func EnforceTreeOrder(tree TreeNodeIterator) TreeNodeIterator {
+	return func(yield func(NodeOrError) bool) {
+		var lastName string
+		for item := range tree {
+			if item.Error != nil {
+				if !yield(item) {
+					return
+				}
+				// let `tree` decide whether errors stop the iterator
+				continue
+			}
+			node := item.Node
+			if node.Name <= lastName {
+				err := fmt.Errorf("current node %q, last %q: %w", node.Name, lastName, ErrTreeNotOrdered)
+				if !yield(NodeOrError{Node: node, Error: err}) {
+					return
+				}
+				continue
+			}
+			lastName = node.Name
+			if !yield(item) {
+				return
+			}
+		}
+	}
+}
+
 func (t *treeIterator) init() error {
 	// A tree is expected to be encoded as a JSON object with a single key "nodes".
 	// However, for future-proofness, we allow unknown keys before and after the "nodes" key.
@@ -86,10 +118,15 @@ func (t *treeIterator) init() error {
 			return errors.Errorf("error decoding tree: expected string key, got %v", token)
 		}
 		if key == "nodes" {
-			// Found "nodes", proceed to read the array
-			if err := t.assertToken(json.Delim('[')); err != nil {
+			token, err := t.dec.Token()
+			if err != nil {
 				return err
 			}
+			if token != nil && token != json.Delim('[') {
+				return errors.Errorf("error decoding tree: expected [, got %v", token)
+			}
+			// A null node list encodes an empty tree in older repaired snapshots.
+			t.nodesNull = token == nil
 			return nil
 		}
 		// Unknown key, decode its value into RawMessage and discard it
@@ -101,17 +138,19 @@ func (t *treeIterator) init() error {
 }
 
 func (t *treeIterator) next() (*Node, error) {
-	if t.dec.More() {
-		var n Node
-		err := t.dec.Decode(&n)
-		if err != nil {
+	if !t.nodesNull {
+		if t.dec.More() {
+			var n Node
+			err := t.dec.Decode(&n)
+			if err != nil {
+				return nil, err
+			}
+			return &n, nil
+		}
+
+		if err := t.assertToken(json.Delim(']')); err != nil {
 			return nil, err
 		}
-		return &n, nil
-	}
-
-	if err := t.assertToken(json.Delim(']')); err != nil {
-		return nil, err
 	}
 	// Skip unknown keys after the array until we find the closing brace
 	for {
@@ -142,7 +181,7 @@ func (t *treeIterator) assertToken(token json.Token) error {
 }
 
 func LoadTree(ctx context.Context, loader restic.BlobLoader, content restic.ID) (TreeNodeIterator, error) {
-	rd, err := loader.LoadBlob(ctx, restic.TreeBlob, content, nil)
+	rd, err := loader.LoadBlob(ctx, restic.BlobHandle{Type: restic.TreeBlob, ID: content}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -263,7 +302,9 @@ func (builder *TreeJSONBuilder) AddNode(node *Node) error {
 	}
 	builder.lastName = node.Name
 
-	val, err := json.Marshal(node)
+	// Call MarshalJSON directly: json.Marshal would only validate and copy its
+	// output, which is already compact.
+	val, err := node.MarshalJSON()
 	if err != nil {
 		return err
 	}
@@ -302,19 +343,22 @@ func FindTreeDirectory(ctx context.Context, repo restic.BlobLoader, id *restic.I
 		subfolder = path.Join(subfolder, name)
 		tree, err := LoadTree(ctx, repo, *id)
 		if err != nil {
-			return nil, fmt.Errorf("path %s: %w", subfolder, err)
+			return nil, fmt.Errorf("path %q: %w", subfolder, err)
 		}
 		finder := NewTreeFinder(tree)
 		node, err := finder.Find(name)
 		finder.Close()
 		if err != nil {
-			return nil, fmt.Errorf("path %s: %w", subfolder, err)
+			return nil, fmt.Errorf("path %q: %w", subfolder, err)
 		}
 		if node == nil {
-			return nil, fmt.Errorf("path %s: not found", subfolder)
+			if runtime.GOOS == "windows" && strings.Contains(dir, "\\") {
+				return nil, fmt.Errorf("path %q: not found; subfolder syntax currently requires forward slashes; check the output of `restic ls` for valid paths", subfolder)
+			}
+			return nil, fmt.Errorf("path %q: not found", subfolder)
 		}
 		if node.Type != NodeTypeDir || node.Subtree == nil {
-			return nil, fmt.Errorf("path %s: not a directory", subfolder)
+			return nil, fmt.Errorf("path %q: not a directory", subfolder)
 		}
 		id = node.Subtree
 	}

@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"encoding/json"
 	"strconv"
+	"strings"
 	"testing"
 
 	rtest "github.com/restic/restic/internal/test"
@@ -129,6 +131,51 @@ func TestQuote(t *testing.T) {
 	}
 }
 
+func TestQuoteSlice(t *testing.T) {
+	in := []string{"ok", "a\nb", "plain"}
+	rtest.Equals(t, []string{"ok", strconv.Quote("a\nb"), "plain"}, QuoteSlice(in))
+	rtest.Equals(t, "a\nb", in[1])
+	rtest.Equals(t, []string{}, QuoteSlice(nil))
+}
+
+func TestEscapeControlsKeepsLayout(t *testing.T) {
+	in := "PID 1 on host\n\tstack"
+	rtest.Equals(t, in, EscapeControls(in))
+	rtest.Equals(t, "bell \\u0007\nnext", EscapeControls("bell \a\nnext"))
+	rtest.Equals(t, "esc \\u001b[2J", EscapeControls("esc \x1b[2J"))
+	rtest.Equals(t, "del \\u007f", EscapeControls("del \x7f"))
+	rtest.Equals(t, "c1 \\u009b2J", EscapeControls("c1 \u009b2J"))
+	rtest.Equals(t, "tag \\udb40\\udc67", EscapeControls("tag \U000e0067"))
+	rtest.Equals(t, "bad \\xff", EscapeControls("bad \xff"))
+	rtest.Equals(t, "repl \uFFFD", EscapeControls("repl \uFFFD"))
+	rtest.Equals(t, "nbsp \u00a0", EscapeControls("nbsp \u00a0"))
+	rtest.Equals(t, "pua \ue000", EscapeControls("pua \ue000"))
+	rtest.Equals(t, "zwj \\u200d", EscapeControls("zwj \u200d"))
+	rtest.Equals(t, "sep \u2028\u2029", EscapeControls("sep \u2028\u2029"))
+	rtest.Equals(t, "{\"hostname\":\"ok\"}\n", EscapeControls("{\"hostname\":\"ok\"}\n"))
+}
+
+func TestEscapeControlsJSONRoundTrip(t *testing.T) {
+	type payload struct {
+		Value string `json:"value"`
+	}
+	in := payload{
+		Value: "plain \x1b[2J del:\x7f c1:\u009b2J bidi:\u202e zwj:\u200d flag:\U0001f3f4\U000e0067\U000e007f repl:\uFFFD",
+	}
+	raw, err := json.Marshal(in)
+	rtest.OK(t, err)
+
+	escaped := EscapeControls(string(raw))
+	rtest.Assert(t, !strings.ContainsRune(escaped, '\x7f'), "raw DEL in %q", escaped)
+	rtest.Assert(t, !strings.ContainsRune(escaped, '\u009b'), "raw C1 CSI in %q", escaped)
+	rtest.Assert(t, !strings.ContainsRune(escaped, '\u202e'), "raw Bidi RLO in %q", escaped)
+	rtest.Assert(t, !strings.ContainsRune(escaped, '\U000e0067'), "raw non-BMP tag in %q", escaped)
+
+	var decoded payload
+	rtest.OK(t, json.Unmarshal([]byte(escaped), &decoded))
+	rtest.Equals(t, in, decoded)
+}
+
 func TestTruncate(t *testing.T) {
 	var tests = []struct {
 		input  string
@@ -158,6 +205,100 @@ func TestTruncate(t *testing.T) {
 				t.Fatalf("wrong output for input %v, width %d: want %q, got %q",
 					test.input, test.width, test.output, out)
 			}
+		})
+	}
+}
+
+func testParseTimeMayFail(t *testing.T, s string, expectError bool) error {
+	t.Helper()
+	_, err := ParseTime(s)
+	if expectError == (err != nil) {
+		return nil
+	}
+
+	return err
+}
+
+func TestParseTime(t *testing.T) {
+	tests := []struct {
+		time string
+		err  bool
+	}{
+		{
+			time: "2026-11-1",
+		},
+		{
+			time: "2026-11-11 25:00:00",
+			err:  true,
+		},
+		{
+			time: "2026-11-11 23:00:00 GMT",
+		},
+		{
+			time: "2026-11-11 23:00:00 UTC",
+		},
+		{
+			time: "2026-11-11 23:00:00 +0200",
+		},
+		{
+			time: "2026-11-11 23:00:00+0200",
+		},
+		{
+			time: "2026-13-1",
+			err:  true,
+		},
+		{
+			time: "2026-11-31",
+			err:  true,
+		},
+		{
+			time: "1.3.2026",
+		},
+		{
+			time: "32-3-2026",
+			err:  true,
+		},
+		{
+			time: "1.3.2026 01:02",
+		},
+		{
+			time: "1.3.2026 11:22:33",
+		},
+		{
+			time: "1.3.2026 11:22:333",
+			err:  true,
+		},
+		{
+			time: "01.3.2026 01:02:03 GMT",
+		},
+		{
+			time: "01.7.2026 01:02:03 IST",
+		},
+		{
+			time: "01.3.2026 01:02:03 CET",
+		},
+		{
+			time: "01.3.2026 01:02:03 CST",
+			err:  true,
+		},
+		{
+			time: "01.08.2026 12:00:01 +0200",
+		},
+		{
+			time: "01.08.2026 12:00:01+0200",
+		},
+		{
+			time: "29.02.2027",
+			err:  true,
+		},
+		{
+			time: "29.02.2028",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.time, func(t *testing.T) {
+			rtest.OK(t, testParseTimeMayFail(t, tt.time, tt.err))
 		})
 	}
 }

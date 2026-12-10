@@ -7,13 +7,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/restic/restic/internal/repository"
 	rtest "github.com/restic/restic/internal/test"
-	restoreui "github.com/restic/restic/internal/ui/restore"
 )
 
 func TestRestorerRestoreEmptyHardlinkedFields(t *testing.T) {
@@ -33,8 +33,7 @@ func TestRestorerRestoreEmptyHardlinkedFields(t *testing.T) {
 	res := NewRestorer(repo, sn, Options{})
 
 	tempdir := rtest.TempDir(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	_, err := res.RestoreTo(ctx, tempdir)
 	rtest.OK(t, err)
@@ -87,8 +86,7 @@ func testRestorerProgressBar(t *testing.T, dryRun bool) {
 		},
 	}, noopGetGenericAttributes)
 
-	mock := &printerMock{}
-	progress := restoreui.NewProgress(mock, 0)
+	progress := newTestProgress()
 	res := NewRestorer(repo, sn, Options{Progress: progress, DryRun: dryRun})
 
 	tempdir := rtest.TempDir(t)
@@ -97,16 +95,15 @@ func testRestorerProgressBar(t *testing.T, dryRun bool) {
 
 	_, err := res.RestoreTo(ctx, tempdir)
 	rtest.OK(t, err)
-	progress.Finish()
 
-	rtest.Equals(t, restoreui.State{
+	rtest.Equals(t, progressState{
 		FilesFinished:   4,
 		FilesTotal:      4,
 		FilesSkipped:    0,
 		AllBytesWritten: 10,
 		AllBytesTotal:   10,
 		AllBytesSkipped: 0,
-	}, mock.s)
+	}, progress.state())
 }
 
 func TestRestorePermissions(t *testing.T) {
@@ -118,8 +115,7 @@ func TestRestorePermissions(t *testing.T) {
 
 	repo := repository.TestRepository(t)
 	tempdir := filepath.Join(rtest.TempDir(t), "target")
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	sn, id := saveSnapshot(t, repo, snapshot, noopGetGenericAttributes)
 	t.Logf("snapshot saved as %v", id.Str())
@@ -139,5 +135,56 @@ func TestRestorePermissions(t *testing.T) {
 		fi, err := os.Stat(path)
 		rtest.OK(t, err)
 		rtest.Equals(t, fs.FileMode(0o600), fi.Mode().Perm(), "unexpected permissions")
+	}
+}
+
+func TestRestorerOverwriteHardlinkedPartial(t *testing.T) {
+	baseTime := time.Now().Add(-time.Hour)
+	newTime := time.Now()
+
+	parts := []string{"aaaa", "bbbb", "cccc", "dddd"}
+	changed := []string{"aaaa", "bbbb", "XXXX", "dddd"}
+
+	baseSnapshot := Snapshot{
+		Nodes: map[string]Node{
+			"foo": File{DataParts: parts, ModTime: baseTime},
+		},
+	}
+	overwriteSnapshot := Snapshot{
+		Nodes: map[string]Node{
+			"foo": File{DataParts: changed, ModTime: newTime},
+		},
+	}
+
+	repo := repository.TestRepository(t)
+	tempdir := filepath.Join(rtest.TempDir(t), "target")
+	ctx := t.Context()
+
+	sn, _ := saveSnapshot(t, repo, baseSnapshot, noopGetGenericAttributes)
+	_, err := NewRestorer(repo, sn, Options{}).RestoreTo(ctx, tempdir)
+	rtest.OK(t, err)
+
+	// add a second hard link to the restored file, like `cp -al` does
+	target := filepath.Join(tempdir, "foo")
+	linked := filepath.Join(rtest.TempDir(t), "linked")
+	rtest.OK(t, os.Link(target, linked))
+
+	sn, _ = saveSnapshot(t, repo, overwriteSnapshot, noopGetGenericAttributes)
+	for _, overwrite := range []OverwriteBehavior{OverwriteIfChanged, OverwriteAlways} {
+		_, err = NewRestorer(repo, sn, Options{Overwrite: overwrite}).RestoreTo(ctx, tempdir)
+		rtest.OK(t, err)
+
+		buf, err := os.ReadFile(target)
+		rtest.OK(t, err)
+		rtest.Equals(t, strings.Join(changed, ""), string(buf))
+
+		// the other hard link must be left untouched
+		buf, err = os.ReadFile(linked)
+		rtest.OK(t, err)
+		rtest.Equals(t, strings.Join(parts, ""), string(buf))
+
+		// restore the old file content and link again for the next round
+		rtest.OK(t, os.Remove(target))
+		rtest.OK(t, os.Link(linked, target))
 	}
 }

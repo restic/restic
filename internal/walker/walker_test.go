@@ -1,7 +1,7 @@
 package walker
 
 import (
-	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"testing"
@@ -12,7 +12,7 @@ import (
 )
 
 // TestTree is used to construct a list of trees for testing the walker.
-type TestTree map[string]interface{}
+type TestTree map[string]any
 
 // TestFile is used to test the walker.
 type TestFile struct {
@@ -461,8 +461,7 @@ func TestWalker(t *testing.T) {
 			repo, root := BuildTreeMap(test.tree)
 			for _, check := range test.checks {
 				t.Run("", func(t *testing.T) {
-					ctx, cancel := context.WithCancel(context.TODO())
-					defer cancel()
+					ctx := t.Context()
 
 					fn, leaveDir, last := check(t)
 					err := Walk(ctx, repo, root, WalkVisitor{
@@ -474,4 +473,36 @@ func TestWalker(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWalkEnforceTreeOrder(t *testing.T) {
+	ctx := t.Context()
+	tm := data.TestWritableTreeMap{TestTreeMap: data.TestTreeMap{}}
+	childID := data.TestSaveUnorderedTree(t, ctx, tm, []*data.Node{
+		{Name: "child", Type: data.NodeTypeFile},
+	})
+	root := data.TestSaveUnorderedTree(t, ctx, tm, []*data.Node{
+		{Name: "m", Type: data.NodeTypeFile},
+		{Name: "a", Type: data.NodeTypeDir, Subtree: &childID},
+		{Name: "z", Type: data.NodeTypeFile},
+		{Name: "m", Type: data.NodeTypeFile},
+	})
+
+	var got []string
+	err := Walk(ctx, tm, root, WalkVisitor{
+		EnforceTreeOrder: true,
+		ProcessNode: func(_ restic.ID, path string, node *data.Node, err error) error {
+			if errors.Is(err, data.ErrTreeNotOrdered) {
+				got = append(got, "skip:"+path)
+				return ErrSkipNode
+			}
+			if err != nil {
+				return err
+			}
+			got = append(got, path)
+			return nil
+		},
+	})
+	rtest.OK(t, err)
+	rtest.Equals(t, []string{"/", "/m", "skip:/a", "/z", "skip:/m"}, got)
 }

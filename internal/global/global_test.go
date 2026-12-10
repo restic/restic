@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -39,6 +40,28 @@ func TestReadRepo(t *testing.T) {
 	_, err = readRepo(gopts3)
 	if err == nil {
 		t.Fatal("must not read repository path from invalid file path")
+	}
+}
+
+func TestReadRepoEmptyFile(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		content string
+	}{
+		{"empty", ""},
+		{"newline", "\n"},
+		{"whitespace", " \t\r\n"},
+		{"utf8-bom", "\xef\xbb\xbf"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filename := filepath.Join(t.TempDir(), "repository")
+			rtest.OK(t, os.WriteFile(filename, []byte(tc.content), 0600))
+
+			repo, err := readRepo(Options{RepositoryFile: filename})
+			rtest.Assert(t, errors.IsFatal(err), "expected fatal error for empty repository file, got %v", err)
+			rtest.Equals(t, "", repo)
+			rtest.Assert(t, strings.Contains(err.Error(), strconv.Quote(filename)), "error should identify repository file, got %v", err)
+		})
 	}
 }
 
@@ -89,4 +112,42 @@ func TestPackSizeEnvIgnoredWhenFlagSet(t *testing.T) {
 	err = gopts.PreRun(false)
 	rtest.OK(t, err)
 	rtest.Equals(t, uint(64), gopts.PackSize)
+}
+
+func TestCompressionEnvParseError(t *testing.T) {
+	t.Setenv("RESTIC_COMPRESSION", "invalid")
+
+	var gopts Options
+	gopts.AddFlags(pflag.NewFlagSet("test", pflag.ContinueOnError))
+
+	err := gopts.PreRun(false)
+	rtest.Assert(t, err != nil, "expected error for invalid compression env")
+	rtest.Assert(t, errors.IsFatal(err), "expected fatal error for invalid compression env, got %T", err)
+	rtest.Assert(t, strings.Contains(err.Error(), "RESTIC_COMPRESSION"), "error should mention RESTIC_COMPRESSION, got %v", err)
+}
+
+func TestCompressionEnvApplied(t *testing.T) {
+	t.Setenv("RESTIC_COMPRESSION", "max")
+
+	var gopts Options
+	gopts.AddFlags(pflag.NewFlagSet("test", pflag.ContinueOnError))
+
+	err := gopts.PreRun(false)
+	rtest.OK(t, err)
+	rtest.Equals(t, "max", gopts.Compression.String())
+}
+
+func TestCompressionEnvIgnoredWhenFlagSet(t *testing.T) {
+	t.Setenv("RESTIC_COMPRESSION", "invalid")
+
+	var gopts Options
+	fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
+	gopts.AddFlags(fs)
+
+	err := fs.Set("compression", "off")
+	rtest.OK(t, err)
+
+	err = gopts.PreRun(false)
+	rtest.OK(t, err)
+	rtest.Equals(t, "off", gopts.Compression.String())
 }

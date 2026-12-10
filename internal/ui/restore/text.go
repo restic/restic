@@ -4,19 +4,21 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/restic/restic/internal/restic"
+	"github.com/restic/restic/internal/restorer"
 	"github.com/restic/restic/internal/ui"
 	"github.com/restic/restic/internal/ui/progress"
 )
 
 type textPrinter struct {
-	progress.Printer
+	restic.Printer
 
 	terminal ui.Terminal
 }
 
 func NewTextProgress(terminal ui.Terminal, verbosity uint) ProgressPrinter {
 	return &textPrinter{
-		Printer:  ui.NewProgressPrinter(false, verbosity, terminal),
+		Printer:  progress.NewTerminalPrinter(false, verbosity, terminal),
 		terminal: terminal,
 	}
 }
@@ -39,33 +41,33 @@ func (t *textPrinter) Update(p State, duration time.Duration) {
 }
 
 func (t *textPrinter) Error(item string, err error) error {
-	t.E("ignoring error for %s: %s\n", item, err)
+	t.E("ignoring error for %s: %s\n", ui.Quote(item), err)
 	return nil
 }
 
-func (t *textPrinter) CompleteItem(messageType ItemAction, item string, size uint64) {
+func (t *textPrinter) CompleteItem(messageType restorer.ItemAction, item string, size uint64) {
 	var action string
 	switch messageType {
-	case ActionDirRestored:
+	case restorer.ActionDirRestored:
 		action = "restored"
-	case ActionFileRestored:
+	case restorer.ActionFileRestored:
 		action = "restored"
-	case ActionOtherRestored:
+	case restorer.ActionOtherRestored:
 		action = "restored"
-	case ActionFileUpdated:
+	case restorer.ActionFileUpdated:
 		action = "updated"
-	case ActionFileUnchanged:
+	case restorer.ActionFileUnchanged:
 		action = "unchanged"
-	case ActionDeleted:
+	case restorer.ActionDeleted:
 		action = "deleted"
 	default:
 		panic("unknown message type")
 	}
 
-	if messageType == ActionDirRestored || messageType == ActionOtherRestored || messageType == ActionDeleted {
-		t.VV("%-9v %v", action, item)
+	if messageType == restorer.ActionDirRestored || messageType == restorer.ActionOtherRestored || messageType == restorer.ActionDeleted {
+		t.VV("%-9v %v", action, ui.Quote(item))
 	} else {
-		t.VV("%-9v %v with size %v", action, item, ui.FormatBytes(size))
+		t.VV("%-9v %v with size %v", action, ui.Quote(item), ui.FormatBytes(size))
 	}
 }
 

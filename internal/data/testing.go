@@ -2,9 +2,11 @@ package data
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"math/rand"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -75,7 +77,7 @@ func (fs *fakeFileSystem) saveTree(ctx context.Context, uploader restic.BlobSave
 	numNodes := int(rnd.Int63() % maxNodes)
 
 	var nodes []*Node
-	for i := 0; i < numNodes; i++ {
+	for i := range numNodes {
 		// randomly select the type of the node, either tree (p = 1/4) or file (p = 3/4).
 		if depth > 1 && rnd.Int63()%4 == 0 {
 			treeSeed := rnd.Int63() % maxSeed
@@ -122,6 +124,49 @@ func TestSaveNodes(t testing.TB, ctx context.Context, uploader restic.BlobSaver,
 	id, err := treeWriter.Finalize(ctx)
 	rtest.OK(t, err)
 	return id
+}
+
+// TestSaveUnorderedTree stores nodes in the given order, including orders that
+// TreeJSONBuilder would reject.
+//
+//nolint:revive // as this is a test helper, t should go first
+func TestSaveUnorderedTree(t testing.TB, ctx context.Context, saver restic.BlobSaver, nodes []*Node) restic.ID {
+	t.Helper()
+
+	buf, err := json.Marshal(struct {
+		Nodes []*Node `json:"nodes"`
+	}{Nodes: nodes})
+	rtest.OK(t, err)
+
+	id, _, _, err := saver.SaveBlob(ctx, restic.TreeBlob, buf, restic.ID{}, false)
+	rtest.OK(t, err)
+	return id
+}
+
+// TestSaveUnorderedSampleTree stores a tree whose names are not strictly ordered.
+// The root is saved as file "m", directory "sub", file "a", file "z".
+// "sub" is saved as file "m", file "a". Both "a" entries are out of order.
+//
+//nolint:revive // as this is a test helper, t should go first
+func TestSaveUnorderedSampleTree(t testing.TB, ctx context.Context, saver restic.BlobSaver) restic.ID {
+	t.Helper()
+	file := func(name string) *Node {
+		return &Node{
+			Name:    name,
+			Type:    NodeTypeFile,
+			Mode:    0644,
+			UID:     uint32(os.Getuid()),
+			GID:     uint32(os.Getgid()),
+			Content: restic.IDs{},
+		}
+	}
+	childID := TestSaveUnorderedTree(t, ctx, saver, []*Node{file("m"), file("a")})
+	return TestSaveUnorderedTree(t, ctx, saver, []*Node{
+		file("m"),
+		{Name: "sub", Type: NodeTypeDir, Mode: 0755, UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Subtree: &childID},
+		file("a"),
+		file("z"),
+	})
 }
 
 // TestCreateSnapshot creates a snapshot filled with fake data. The
@@ -202,11 +247,11 @@ func TestLoadAllSnapshots(ctx context.Context, repo restic.ListerLoaderUnpacked,
 // TestTreeMap returns the trees from the map on LoadTree.
 type TestTreeMap map[restic.ID][]byte
 
-func (t TestTreeMap) LoadBlob(_ context.Context, tpe restic.BlobType, id restic.ID, _ []byte) ([]byte, error) {
-	if tpe != restic.TreeBlob {
+func (t TestTreeMap) LoadBlob(_ context.Context, bh restic.BlobHandle, _ []byte) ([]byte, error) {
+	if bh.Type != restic.TreeBlob {
 		return nil, fmt.Errorf("can only load trees")
 	}
-	tree, ok := t[id]
+	tree, ok := t[bh.ID]
 	if !ok {
 		return nil, fmt.Errorf("tree not found")
 	}

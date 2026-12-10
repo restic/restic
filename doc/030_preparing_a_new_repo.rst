@@ -22,15 +22,16 @@ To access the repository, a password (also called a key) must be specified. A
 repository can hold multiple keys that can all be used to access the repository.
 
 This chapter explains how to create ("init") such a repository. The repository
-can be stored locally, or on some remote server or service. We'll first cover
-using a local repository; the remaining sections of this chapter cover all the
+can be stored locally, or on some remote server or service. This chapter first
+covers using a local repository; the remaining sections cover all the
 other options. You can skip to the next chapter once you've read the relevant
 section here.
 
 For automated backups, restic supports specifying the repository location in the
 environment variable ``RESTIC_REPOSITORY``. Restic can also read the repository
 location from a file specified via the ``--repository-file`` option or the
-environment variable ``RESTIC_REPOSITORY_FILE``.
+environment variable ``RESTIC_REPOSITORY_FILE``. The file must contain a
+repository location; empty or whitespace-only files are rejected.
 
 For automating the supply of the repository password to restic, several options
 exist:
@@ -89,7 +90,7 @@ command and enter the same password twice:
    On Linux, storing the backup repository on a CIFS (SMB) share or backing up
    data from a CIFS share is not recommended due to compatibility issues in
    older Linux kernels. Either use another backend or set the environment
-   variable `GODEBUG` to `asyncpreemptoff=1`. Refer to GitHub issue
+   variable ``GODEBUG`` to ``asyncpreemptoff=1``. Refer to GitHub issue
    :issue:`2659` for further explanations.
 
 SFTP
@@ -178,15 +179,25 @@ setting the arguments passed to the default SSH command (ignored when
 
 .. note:: Please be aware that SFTP servers close connections when no data is
           received by the client. This can happen when restic is processing huge
-          amounts of unchanged data. To avoid this issue add the following lines 
-          to the client's .ssh/config file:
+          amounts of unchanged data. To keep the connection alive, set the
+          ``ServerAliveInterval`` and ``ServerAliveCountMax`` SSH options using
+          restic's ``sftp.server-alive-interval`` and ``sftp.server-alive-count-max``
+          options. For example, the following sends a keepalive message every
+          60 seconds and closes the connection after 5 unanswered messages:
 
-::
+          ::
 
-    ServerAliveInterval 60
-    ServerAliveCountMax 240
-          
-          
+              $ restic -o sftp.server-alive-interval=60 -o sftp.server-alive-count-max=5 -r sftp:user@host:/srv/restic-repo backup ~/work
+
+          Alternatively, add the following lines to the client's ``.ssh/config``
+          file:
+
+          ::
+
+              ServerAliveInterval 60
+              ServerAliveCountMax 5
+
+
 REST Server
 ***********
 
@@ -240,7 +251,7 @@ Amazon S3
 
 Restic can backup data to any Amazon S3 bucket. However, in this case,
 changing the URL scheme is not enough since Amazon uses special security
-credentials to sign HTTP requests. By consequence, you must first setup
+credentials to sign HTTP requests. Consequently, you must first setup
 the following environment variables with the credentials you obtained
 while creating the bucket.
 
@@ -248,6 +259,14 @@ while creating the bucket.
 
     $ export AWS_ACCESS_KEY_ID=<MY_ACCESS_KEY>
     $ export AWS_SECRET_ACCESS_KEY=<MY_SECRET_ACCESS_KEY>
+
+Restic can also read credentials from an AWS shared credentials file. Set
+``AWS_SHARED_CREDENTIALS_FILE`` to its path, or use the default location at
+``~/.aws/credentials``. When running restic in a container, mount the file
+read-only and set ``AWS_SHARED_CREDENTIALS_FILE`` to the path inside the
+container. Avoid passing secret values in ``docker run -e NAME=value``
+arguments, where they can be exposed in process listings. Docker's
+``--env-file`` option also keeps the values out of command-line arguments.
 
 When using temporary credentials make sure to include the session token via
 the environment variable ``AWS_SESSION_TOKEN``.
@@ -281,37 +300,7 @@ after the bucket name like this:
           be converted to path-style URLs instead, for example ``s3.us-west-2.amazonaws.com/bucket_name``.
           See below for configuration options for S3-compatible storage from other providers.
 
-Minio Server
-************
-
-`Minio <https://min.io/>`__ is an Open Source Object Storage,
-written in Go and compatible with Amazon S3 API.
-
--  Download and Install `Minio Download <https://min.io/download#/linux>`__.
--  You can also refer to `Minio Docs <https://min.io/docs/minio/linux/>`__ for step by step guidance
-   on installation and getting started on Minio Client and Minio Server.
-
-You must first setup the following environment variables with the
-credentials of your Minio Server.
-
-.. code-block:: console
-
-    $ export AWS_ACCESS_KEY_ID=<YOUR-MINIO-ACCESS-KEY-ID>
-    $ export AWS_SECRET_ACCESS_KEY=<YOUR-MINIO-SECRET-ACCESS-KEY>
-
-Now you can easily initialize restic to use Minio server as a backend with
-this command.
-
-.. code-block:: console
-
-    $ restic -r s3:http://localhost:9000/restic init
-    enter password for new repository:
-    enter password again:
-    created restic repository 6ad29560f5 at s3:http://localhost:9000/restic
-    Please note that knowledge of your password is required to access
-    the repository. Losing your password means that your data is irrecoverably lost.
-
-S3-compatible Storage
+S3-compatible storage
 *********************
 
 For an S3-compatible storage service that is not Amazon, you can specify the URL to the server
@@ -337,6 +326,11 @@ To select between path-style and virtual-hosted access, the extended option
   ``path`` for all other endpoints
 - ``dns``: Use virtual-hosted-style bucket access
 - ``path``: Use path-style bucket access
+
+Amazon's dual-stack endpoints are used by default for AWS regions that have
+them. VPC interface and gateway endpoints do not support dual-stack, so if
+restic cannot reach your bucket from inside a VPC, pass
+``-o s3.disable-dualstack=true``.
 
 Certain S3-compatible servers do not properly implement the ``ListObjectsV2`` API,
 most notably Ceph versions before v14.2.5. On these backends, as a temporary
@@ -457,7 +451,7 @@ Backblaze B2
 
    Due to issues with error handling in the current B2 library that restic uses,
    the recommended way to utilize Backblaze B2 is by using its S3-compatible API.
-   
+
    Follow the documentation to `generate S3-compatible access keys`_ and then
    setup restic as described at :ref:`Amazon S3`. This is expected to work better
    than using the Backblaze B2 backend directly.
@@ -569,7 +563,7 @@ The number of concurrent connections to the Azure Blob Storage service can be se
 established.
 
 The access tier of the blobs uploaded to the Azure Blob Storage service can be set with the
-``-o azure.access-tier=Cool`` switch. The allowed values are ``Hot``, ``Cool`` or ``Cold``. 
+``-o azure.access-tier=Cool`` switch. The allowed values are ``Hot``, ``Cool`` or ``Cold``.
 If unspecified, the default is inferred from the default configured on the storage account.
 
 Google Cloud Storage
@@ -599,9 +593,9 @@ key file and the project ID as follows:
     $ export GOOGLE_PROJECT_ID=123123123123
     $ export GOOGLE_APPLICATION_CREDENTIALS=$HOME/.config/gs-secret-restic-key.json
 
-Restic uses  Google's client library to generate `default authentication material`_,
+Restic uses Google's client library to generate `default authentication material`_,
 which means if you're running in Google Container Engine or are otherwise
-located on an instance with default service accounts then these should work out of 
+located on an instance with default service accounts then these should work out of
 the box.
 
 Alternatively, you can specify an existing access token directly:
@@ -772,9 +766,9 @@ interaction. If you use emulation environments like
 `Cygwin <https://www.cygwin.com/>`__, which use terminals like
 ``Mintty`` or ``rxvt``, you may get a password error.
 
-You can workaround this by using a special tool called ``winpty`` (look
+You can work around this by using a special tool called ``winpty`` (look
 `here <https://www.msys2.org/wiki/Porting/>`__ and
-`here <https://github.com/rprichard/winpty>`__ for detail information).
+`here <https://github.com/rprichard/winpty>`__ for detailed information).
 On MSYS2, you can install ``winpty`` as follows:
 
 .. code-block:: console
@@ -819,7 +813,7 @@ should belong to the appropriate group.
 
 .. code-block:: console
 
-    $ restic backup -r sftp:restic@repohost:/srv/restic-repo
+    $ restic -r sftp:restic@repohost:/srv/restic-repo backup
 
 In the example, the command could be run by the local user ``root`` who can read
 all the files on the client host, and send them for backup using a remote user ``restic``

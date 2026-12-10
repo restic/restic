@@ -10,13 +10,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 
 	"github.com/restic/restic/internal/errors"
 )
 
 // Assert fails the test if the condition is false.
-func Assert(tb testing.TB, condition bool, msg string, v ...interface{}) {
+func Assert(tb testing.TB, condition bool, msg string, v ...any) {
 	tb.Helper()
 	if !condition {
 		tb.Fatalf("\033[31m"+msg+"\033[39m\n\n", v...)
@@ -56,7 +57,7 @@ func Equals[T any](tb testing.TB, exp, act T, msgs ...string) {
 		if length == 1 {
 			msgString = msgs[0]
 		} else if length > 1 {
-			args := make([]interface{}, length-1)
+			args := make([]any, length-1)
 			for i, msg := range msgs[1:] {
 				args[i] = msg
 			}
@@ -122,7 +123,13 @@ func SetupTarTestFixture(t testing.TB, outputDir, tarFile string) {
 		rd = input
 	}
 
-	cmd := exec.Command("tar", "xf", "-")
+	cmdLine := []string{"tar", "xf", "-"}
+	// Do not restore ownership from the archive. It is not necessary for the tests,
+	// but can cause problems in sandboxed environments.
+	if runtime.GOOS != "windows" {
+		cmdLine = append(cmdLine, "--no-same-owner")
+	}
+	cmd := exec.Command(cmdLine[0], cmdLine[1:]...)
 	cmd.Dir = outputDir
 
 	cmd.Stdin = rd
@@ -137,10 +144,18 @@ func SetupTarTestFixture(t testing.TB, outputDir, tarFile string) {
 
 // Env creates a test environment and extracts the repository fixture.
 // Returned is the repo path and a cleanup function.
-func Env(t testing.TB, repoFixture string) (repodir string, cleanup func()) {
+func Env(t testing.TB, repoFixture string) string {
 	t.Helper()
-	tempdir, err := os.MkdirTemp(TestTempDir, "restic-test-env-")
-	OK(t, err)
+
+	var tempdir string
+	if TestCleanupTempDirs {
+		tempdir = t.TempDir()
+	} else {
+		var err error
+		tempdir, err = os.MkdirTemp(TestTempDir, "restic-test-env-")
+		OK(t, err)
+		t.Logf("leaving temporary directory %v used for test", tempdir)
+	}
 
 	fd, err := os.Open(repoFixture)
 	if err != nil {
@@ -150,24 +165,17 @@ func Env(t testing.TB, repoFixture string) (repodir string, cleanup func()) {
 
 	SetupTarTestFixture(t, tempdir, repoFixture)
 
-	return filepath.Join(tempdir, "repo"), func() {
-		if !TestCleanupTempDirs {
-			t.Logf("leaving temporary directory %v used for test", tempdir)
-			return
-		}
-
-		RemoveAll(t, tempdir)
-	}
+	return filepath.Join(tempdir, "repo")
 }
 
 func isFile(fi os.FileInfo) bool {
 	return fi.Mode()&(os.ModeType|os.ModeCharDevice) == 0
 }
 
-// ResetReadOnly recursively resets the read-only flag recursively for dir.
+// resetReadOnly recursively resets the read-only flag recursively for dir.
 // This is mainly used for tests on Windows, which is unable to delete a file
 // set read-only.
-func ResetReadOnly(t testing.TB, dir string) {
+func resetReadOnly(t testing.TB, dir string) {
 	t.Helper()
 	err := filepath.Walk(dir, func(path string, fi os.FileInfo, err error) error {
 		if fi == nil {
@@ -194,8 +202,12 @@ func ResetReadOnly(t testing.TB, dir string) {
 // afterwards uses os.RemoveAll() to remove the path.
 func RemoveAll(t testing.TB, path string) {
 	t.Helper()
-	ResetReadOnly(t, path)
-	err := os.RemoveAll(path)
+	var err error
+	err = os.RemoveAll(path)
+	if err != nil {
+		resetReadOnly(t, path)
+		err = os.RemoveAll(path)
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		err = nil
 	}

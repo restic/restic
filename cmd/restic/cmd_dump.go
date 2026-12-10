@@ -14,6 +14,7 @@ import (
 	"github.com/restic/restic/internal/global"
 	"github.com/restic/restic/internal/restic"
 	"github.com/restic/restic/internal/ui"
+	"github.com/restic/restic/internal/ui/progress"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -23,7 +24,7 @@ func newDumpCommand(globalOptions *global.Options) *cobra.Command {
 	var opts DumpOptions
 	cmd := &cobra.Command{
 		Use:   "dump [flags] snapshotID file",
-		Short: "Print a backed-up file to stdout",
+		Short: "Print backed-up files or folders to stdout",
 		Long: `
 The "dump" command extracts files from a snapshot from the repository. If a
 single file is selected, it prints its contents to stdout. Folders are output
@@ -35,7 +36,7 @@ repository.
 
 To include the folder content at the root of the archive, you can use the
 "snapshotID:subfolder" syntax, where "subfolder" is a path within the
-snapshot.
+snapshot tree as shown by "restic ls".
 
 EXIT STATUS
 ===========
@@ -92,8 +93,16 @@ func printFromTree(ctx context.Context, tree data.TreeNodeIterator, repo restic.
 
 	item := filepath.Join(prefix, pathComponents[0])
 	l := len(pathComponents)
-	for it := range tree {
+	// Track the first out-of-order node for the requested name.
+	var skipped error
+	for it := range data.EnforceTreeOrder(tree) {
 		if it.Error != nil {
+			if errors.Is(it.Error, data.ErrTreeNotOrdered) {
+				if skipped == nil && it.Node.Name == pathComponents[0] {
+					skipped = it.Error
+				}
+				continue
+			}
 			return it.Error
 		}
 		if ctx.Err() != nil {
@@ -128,6 +137,9 @@ func printFromTree(ctx context.Context, tree data.TreeNodeIterator, repo restic.
 			}
 		}
 	}
+	if skipped != nil {
+		return fmt.Errorf("path %q not found in snapshot: %w", item, skipped)
+	}
 	return fmt.Errorf("path %q not found in snapshot", item)
 }
 
@@ -136,7 +148,7 @@ func runDump(ctx context.Context, opts DumpOptions, gopts global.Options, args [
 		return errors.Fatal("no file and no snapshot ID specified")
 	}
 
-	printer := ui.NewProgressPrinter(gopts.JSON, gopts.Verbosity, term)
+	printer := progress.NewTerminalPrinter(gopts.JSON, gopts.Verbosity, term)
 
 	switch opts.Archive {
 	case "tar", "zip":
@@ -194,9 +206,17 @@ func runDump(ctx context.Context, opts DumpOptions, gopts global.Options, args [
 	}
 
 	d := dump.New(opts.Archive, repo, outputFileWriter)
+	totalErrors := 0
+	d.Error = func(nodePath string, err error) {
+		totalErrors++
+		printer.E("ignoring error for %s: %s\n", ui.Quote(nodePath), err)
+	}
 	err = printFromTree(ctx, tree, repo, "/", splittedPath, d, canWriteArchiveFunc)
 	if err != nil {
 		return errors.Fatalf("cannot dump file: %v", err)
+	}
+	if totalErrors > 0 {
+		return errors.Fatalf("ignored %d directory entries", totalErrors)
 	}
 
 	return nil

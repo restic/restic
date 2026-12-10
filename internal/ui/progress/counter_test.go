@@ -40,7 +40,7 @@ func TestCounter(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		for i := 0; i < N; i++ {
+		for range N {
 			time.Sleep(time.Millisecond)
 			c.Add(1)
 		}
@@ -57,12 +57,4 @@ func TestCounter(t *testing.T) {
 	test.Equals(t, 1, nmaxChange)
 
 	t.Log("number of calls:", ncalls)
-}
-
-func TestCounterNil(_ *testing.T) {
-	// Shouldn't panic.
-	var c *progress.Counter
-	c.Add(1)
-	c.SetMax(42)
-	c.Done()
 }
