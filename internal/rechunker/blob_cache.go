@@ -34,7 +34,6 @@ type BlobCache struct {
 
 	closed bool
 	done   chan struct{}
-	once   sync.Once
 }
 
 type BlobCacheConfig struct {
