@@ -131,8 +131,8 @@ func runCopy(ctx context.Context, opts CopyOptions, gopts global.Options, args [
 		if !feature.Flag.Enabled(feature.RechunkCopy) && !opts.isIntegrationTest {
 			return errors.Fatal("rechunk-copy feature flag is not set. Currently, rechunk-copy is alpha feature (disabled by default).")
 		}
-		if opts.CacheSize != 0 && opts.CacheSize < 100 {
-			return errors.Fatal("blob cache size must be at least 100 MiB")
+		if opts.CacheSize != 0 && opts.CacheSize < 256 {
+			return errors.Fatal("blob cache size must be at least 256 MiB")
 		}
 	}
 
