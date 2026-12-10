@@ -247,7 +247,7 @@ func (c *BlobCache) Get(ctx context.Context, id restic.ID, buf []byte) ([]byte, 
 		return buf, nil
 	}
 
-	// case 2: cache miss. return chOut (where downloaded blob will be delievered)
+	// case 2: cache miss. return chOut (where downloaded blob will be delivered)
 	debug.Log("Cache miss. Requesting async get for blob %v", id.Str())
 	chOut := c.asyncGet(ctx, id, buf)
 
