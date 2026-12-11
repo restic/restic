@@ -1385,7 +1385,7 @@ func (r *Repository) zeroChunk() restic.ID {
 	return r.zeroChunkID
 }
 
-// Size is the interface to pack.Size()
+// PacksSize is the interface to pack.Size()
 func PacksSize(ctx context.Context, blobs iter.Seq[restic.PackBlob], onlyHdr bool) (map[restic.ID]int64, error) {
 	return pack.Size(ctx, blobs, onlyHdr)
 }
