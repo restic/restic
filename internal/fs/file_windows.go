@@ -10,9 +10,11 @@ import (
 )
 
 // fixpath returns an absolute path on windows, so restic can open long file
-// names.
+// names. It is an extended-length path (\\?\), which Windows passes to the
+// file system as written, and it is made without Windows' own normalization:
+// see absPath.
 func fixpath(name string) string {
-	abspath, err := filepath.Abs(name)
+	abspath, err := absPath(name)
 	if err == nil {
 		// Check if \\?\UNC\ already exist
 		if strings.HasPrefix(abspath, uncPathPrefix) {
@@ -39,6 +41,43 @@ func fixpath(name string) string {
 		return extendedPathPrefix + abspath
 	}
 	return name
+}
+
+// absPath returns name as an absolute path, like filepath.Abs, but resolves
+// only what is path syntax: separators, "." and ".." elements, and a path
+// relative to the working directory or to a drive's. filepath.Abs asks Windows
+// (GetFullPathNameW), which also renames names that are valid on NTFS and that
+// readdir returns: a file named "nul" becomes the device \\.\nul (on older
+// Windows also CON, PRN, AUX, COM1 and the like, even with an extension), a
+// trailing dot is dropped from every element and a trailing space from the
+// last, and an element made only of dots ("...") is read as the folder that
+// holds it. A file "notes." was then read as "notes", "nul" as the empty
+// device, and a folder "..." as its parent.
+func absPath(name string) (string, error) {
+	if filepath.IsAbs(name) {
+		// Extended paths (\\?\) too: GetFullPathNameW drops their trailing
+		// dots as well.
+		return filepath.Clean(name), nil
+	}
+	volume := filepath.VolumeName(name)
+	if volume != "" {
+		// Relative to that drive's working directory ("C:dir"). A drive
+		// name alone has no element Windows could rename.
+		base, err := filepath.Abs(volume)
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(base, name[len(volume):]), nil
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	if len(name) > 0 && os.IsPathSeparator(name[0]) {
+		// Rooted ("\dir"): on the working directory's drive.
+		return filepath.Join(filepath.VolumeName(wd)+`\`, name), nil
+	}
+	return filepath.Join(wd, name), nil
 }
 
 // Chmod changes the mode of the named file to mode.

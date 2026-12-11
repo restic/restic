@@ -4,6 +4,7 @@ package fs
 
 import (
 	"os"
+	"path/filepath"
 	"syscall"
 )
 
@@ -11,6 +12,11 @@ import (
 // names.
 func fixpath(name string) string {
 	return name
+}
+
+// absPath returns an absolute representation of name (filepath.Abs).
+func absPath(name string) (string, error) {
+	return filepath.Abs(name)
 }
 
 // isNotSupported returns true if the error is caused by an unsupported file system feature.

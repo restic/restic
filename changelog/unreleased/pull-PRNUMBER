@@ -1,0 +1,14 @@
+Bugfix: Back up and restore Windows files named `nul` or ending with a dot
+
+On Windows, restic made paths absolute with `GetFullPathNameW`, which renames
+some names that NTFS stores and that a folder listing returns: a file named
+`nul` (on older Windows also `CON`, `AUX`, `COM1` and the like, even with an
+extension) became the null device, a trailing dot was dropped from every element
+and a trailing space from the last, and an element made only of dots (`...`)
+was read as its parent folder. Such files were backed up empty, under another
+file's name, or failed with an error.
+
+restic now makes these paths absolute itself and opens them in their
+extended-length form, so each file is read and restored under its own name.
+
+https://github.com/restic/restic/pull/PRNUMBER
