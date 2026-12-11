@@ -234,9 +234,8 @@ func validateMountpoint(mountpoint string, gopts global.Options) error {
 		return errors.Fatal(fmt.Sprintf("mountpoint %q is not a directory", mountpoint))
 	}
 
-	err = unix.Access(mountpoint, unix.W_OK|unix.X_OK)
-	if err != nil {
-		return errors.Fatal(fmt.Sprintf("mountpoint %q is not writeable or not executable", mountpoint))
+	if err := checkMountpointAccess(mountpoint, os.Geteuid()); err != nil {
+		return err
 	}
 
 	// Refuse to mount onto (or under, or over) the local repository directory.
@@ -250,6 +249,19 @@ func validateMountpoint(mountpoint string, gopts global.Options) error {
 		if err := checkMountpointOverlap(loc.Config.(*local.Config).Path, mountpoint); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// checkMountpointAccess verifies that a non-root user can write to and traverse
+// the mountpoint. Root bypasses fusermount's permission checks and may mount
+// over directories on a read-only filesystem where access(W_OK) returns EROFS.
+func checkMountpointAccess(mountpoint string, euid int) error {
+	if euid == 0 {
+		return nil
+	}
+	if err := unix.Access(mountpoint, unix.W_OK|unix.X_OK); err != nil {
+		return errors.Fatal(fmt.Sprintf("mountpoint %q is not writeable or not executable", mountpoint))
 	}
 	return nil
 }
