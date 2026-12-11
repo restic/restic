@@ -40,12 +40,12 @@ func TestStatsModeInfo(t *testing.T) {
 	rtest.Equals(t, 1, info.General.TreeCount)
 	rtest.Equals(t, 69, info.UniqueFiles.UniqueFilesByContents)
 
-	rtest.Equals(t, 69, info.Blobs.DataBlobs)
-	rtest.Equals(t, 0, info.Blobs.UnusedBlobs)
-	rtest.Equals(t, 0, info.Blobs.DuplicateBlobRefs)
+	rtest.Equals(t, 69, info.Blobs.CountDataBlobs)
+	rtest.Equals(t, 0, info.Blobs.CountUnusedBlobs)
+	rtest.Equals(t, 0, info.Blobs.CountDuplicates)
 
 	rtest.Equals(t, 69, info.Nodes.CountAllFiles)
-	rtest.Equals(t, 2, info.Packfiles.TotalPackFiles)
+	rtest.Equals(t, 2, info.Packfiles.CountTotalPackFiles)
 
 	// second backup of the whole lot
 	testRunBackup(t, env.testdata, []string{filepath.Join(env.testdata, "0")}, opts, env.gopts)
@@ -62,10 +62,10 @@ func TestStatsModeInfo(t *testing.T) {
 	// windows obviously must have found one more distinct file
 	// so I give up again - windows is a mystery to me
 
-	rtest.Equals(t, 0, info.Blobs.UnusedBlobs)
-	rtest.Equals(t, 0, info.Blobs.DuplicateBlobRefs)
+	rtest.Equals(t, 0, info.Blobs.CountUnusedBlobs)
+	rtest.Equals(t, 0, info.Blobs.CountDuplicates)
 
 	rtest.Equals(t, 2, info.Packfiles.CountTreePackfiles)
 	rtest.Equals(t, 2, info.Packfiles.CountDataPackfiles)
-	rtest.Equals(t, 4, info.Packfiles.CountFullPackfiles)
+	rtest.Equals(t, 4, info.Packfiles.CountTotalPackFiles)
 }
