@@ -184,6 +184,25 @@ var nodeTests = []data.Node{
 	},
 }
 
+// skipIfXattrUnsupported skips the test if the filesystem containing dir does
+// not store user.* extended attributes. This happens for example on tmpfs
+// before Linux 6.6; restoring an xattr there is not an error for restic, the
+// attribute is just silently dropped.
+func skipIfXattrUnsupported(t *testing.T, dir string) {
+	t.Helper()
+
+	probe, err := os.CreateTemp(dir, "restic-xattr-probe-")
+	rtest.OK(t, err)
+	defer func() {
+		_ = os.Remove(probe.Name())
+	}()
+	rtest.OK(t, probe.Close())
+
+	if !xattrSupported(probe.Name()) {
+		t.Skipf("filesystem of %q does not support user.* extended attributes", dir)
+	}
+}
+
 func TestNodeRestoreAt(t *testing.T) {
 	for _, ownershipByName := range []bool{false, true} {
 		tempdir := t.TempDir()
@@ -209,8 +228,10 @@ func TestNodeRestoreAt(t *testing.T) {
 					}
 
 					// tempdir might be backed by a filesystem that does not support
-					// extended attributes
+					// extended attributes, so the package directory is used instead.
+					// Skip the case if that filesystem cannot store them either.
 					nodePath = test.Name
+					skipIfXattrUnsupported(t, filepath.Dir(nodePath))
 					defer func() {
 						_ = os.Remove(nodePath)
 					}()
