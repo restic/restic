@@ -5,6 +5,7 @@ import (
 	"path"
 	"slices"
 
+	"github.com/restic/restic/internal/backend"
 	"github.com/restic/restic/internal/data"
 	"github.com/restic/restic/internal/errors"
 	"github.com/restic/restic/internal/global"
@@ -127,6 +128,18 @@ func runRepairSnapshots(ctx context.Context, gopts global.Options, opts RepairOp
 
 	if err := repo.LoadIndex(ctx, printer); err != nil {
 		return err
+	}
+
+	// Repair must inspect the snapshot files stored in the repository. A warm
+	// cache may still hold an intact copy of a snapshot that is damaged in the
+	// repository, which would hide the damage from repair.
+	if repo.Cache() != nil {
+		err := snapshotLister.List(ctx, restic.SnapshotFile, func(id restic.ID, _ int64) error {
+			return repo.Cache().Forget(backend.Handle{Type: backend.SnapshotFile, Name: id.String()})
+		})
+		if err != nil {
+			return errors.Wrap(err, "unable to remove snapshots from cache")
+		}
 	}
 
 	// Four error cases are checked:
