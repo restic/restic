@@ -87,6 +87,7 @@ type testXattrToRestore struct {
 
 func TestOverwriteXattr(t *testing.T) {
 	dir := t.TempDir()
+	skipIfXattrUnsupported(t, dir)
 	file := filepath.Join(dir, "file")
 	rtest.OK(t, os.WriteFile(file, []byte("hello world"), 0o600))
 
@@ -119,6 +120,7 @@ func uppercaseOnWindows(patterns []string) []string {
 
 func TestOverwriteXattrWithSelectFilter(t *testing.T) {
 	dir := t.TempDir()
+	skipIfXattrUnsupported(t, dir)
 	file := filepath.Join(dir, "file2")
 	rtest.OK(t, os.WriteFile(file, []byte("hello world"), 0o600))
 
