@@ -11,4 +11,4 @@ file's name, or failed with an error.
 restic now makes these paths absolute itself and opens them in their
 extended-length form, so each file is read and restored under its own name.
 
-https://github.com/restic/restic/pull/PRNUMBER
+https://github.com/restic/restic/pull/22262
