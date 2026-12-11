@@ -1,0 +1,12 @@
+Bugfix: Make `repair snapshots` check the snapshots stored in the repository
+
+`restic repair snapshots` could report "no snapshots were modified" for a
+snapshot that `check` had reported as damaged. The command used the copy of the
+snapshot stored in the local cache, which could still be intact even though the
+snapshot file in the repository was damaged. As a result, following the repair
+command printed by `check` did not repair the repository.
+
+`repair snapshots` now reads snapshot files from the repository instead of the
+local cache, so it detects and removes the damaged snapshots.
+
+https://github.com/restic/restic/issues/22095
