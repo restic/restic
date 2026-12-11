@@ -7,3 +7,4 @@ skips the pre-flight write/execute permission check when running with effective
 UID 0, matching `fusermount`, while keeping the check for unprivileged users.
 
 https://github.com/restic/restic/issues/22006
+https://github.com/restic/restic/pull/22261
