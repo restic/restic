@@ -275,6 +275,11 @@ Restic backup command fails to find a valid file in Windows
 If the name of a file in Windows contains an invalid character, Restic will not be
 able to read the file. To solve this issue, consider renaming the particular file.
 
+In Windows PowerShell 5.1, a quoted path containing spaces and ending in a
+backslash can be passed to restic with a stray double quote in the path. If
+``restic backup 'C:\My Documents\'`` reports that the path cannot be accessed,
+omit the final backslash and run ``restic backup 'C:\My Documents'`` instead.
+
 What can I do in case of "request timeout" errors?
 --------------------------------------------------
 
