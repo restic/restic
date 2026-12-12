@@ -664,6 +664,165 @@ The characters left of the file path show what has changed for this file:
 | ``?`` | bitrot detected       |
 +-------+-----------------------+
 
+You can also compare the snapshots from two different hosts in the same repository to
+find commonalities in backups of these two hosts: this is meant to check for
+deduplication of data between hosts.
+
+.. code-block:: console
+
+    $ restic -r /srv/restic-repo diff --diff-hosts host-A host-B
+    set    type    count        on disk
+    A      tree     5200      5.649 MiB
+    A      data    30109      4.086 GiB
+    A      all     35309      4.091 GiB
+
+    B      tree    15156     15.156 MiB
+    B      data    61413      7.445 GiB
+    B      all     76569      7.460 GiB
+
+    A ∩ B  tree        1           54 B
+    A ∩ B  data    16056    761.530 MiB
+    A ∩ B  all     16057    761.531 MiB
+
+    A ∪ B  tree    20355     20.805 MiB
+    A ∪ B  data    75466     10.788 GiB
+    A ∪ B  all     95821     10.808 GiB
+
+    A ∖ B  tree     5199      5.649 MiB
+    A ∖ B  data    14053      3.342 GiB
+    A ∖ B  all     19252      3.348 GiB
+
+    B ∖ A  tree    15155     15.156 MiB
+    B ∖ A  data    45357      6.702 GiB
+    B ∖ A  all     60512      6.717 GiB
+
+    size(A ∩ B) / size(A ∪ B)  6.9% - how much is shared
+    size(A ∖ B) / size(A ∪ B) 31.0% - how much is exclusive to A
+    size(B ∖ A) / size(A ∪ B) 62.1% - how much is exclusive to B
+    size(A ∖ B) / size(A)     81.8% - % of A is unique to it
+    size(B ∖ A) / size(B)     90.0% - % of B is unique to it
+
+The same comparison in JSON mode creates:
+
+.. code-block:: console
+
+    $ restic -r /srv/restic-repo diff --diff-hosts host-A host-B --json | jq
+    {
+      "message_type": "set_differences",
+      "a_host": "host-A",
+      "b_host": "host-B",
+      "a_snapshots": [
+        "3d8d0ed98e59d818486ecb440977bd63b2d567ff6b575b39e5379df66babc011",
+        ...
+      ],
+      "b_snapshots": [
+        "54664369b251be006e59104c3947a48ddb69da0b168654354b8708e296242359",
+        ...
+      ],
+      "a_set": {
+        "tree_count": 5200,
+        "tree_compressed_size": 5923692,
+        "data_count": 30109,
+        "data_compressed_size": 4387281630,
+        "count": 35309,
+        "compressed_size": 4393205322
+      },
+      "b_set": {
+        "tree_count": 15156,
+        "tree_compressed_size": 15891766,
+        "data_count": 61413,
+        "data_compressed_size": 7994428905,
+        "count": 76569,
+        "compressed_size": 8010320671
+      },
+      "common": {
+        "tree_count": 1,
+        "tree_compressed_size": 54,
+        "data_count": 16056,
+        "data_compressed_size": 798522591,
+        "count": 16057,
+        "compressed_size": 798522645
+      },
+      "a_union_b": {
+        "tree_count": 20355,
+        "tree_compressed_size": 21815404,
+        "data_count": 75466,
+        "data_compressed_size": 11583187944,
+        "count": 95821,
+        "compressed_size": 11605003348
+      },
+      "a_only": {
+        "tree_count": 5199,
+        "tree_compressed_size": 5923638,
+        "data_count": 14053,
+        "data_compressed_size": 3588759039,
+        "count": 19252,
+        "compressed_size": 3594682677
+      },
+      "b_only": {
+        "tree_count": 15155,
+        "tree_compressed_size": 15891712,
+        "data_count": 45357,
+        "data_compressed_size": 7195906314,
+        "count": 60512,
+        "compressed_size": 7211798026
+      },
+      "percentages": {
+        "shared": 6.9,
+        "exclusive_a": 31,
+        "exclusive_b": 62.1,
+        "unique_a": 81.8,
+        "unique_b": 90
+      }
+    }
+
+A second method of comparing snapshot sets with one another is also possible.
+
+.. note::
+   - snapshots are separated by ``,`` and not by ``<space>``.
+   - the short forms of ``--set-a-snapshot`` = ``-A`` and ``--set-b-snapshot`` = ``-B`` have been used.
+
+.. code-block:: console
+
+    $ restic -r /srv/restic-repo diff -A 038722d9,28c39a84 -B 2728ce29,5f5dff8e,6f7354c4
+    repository b777f209 opened (version 2, compression level auto)
+    [0:00] 100.00%  5 / 5 index files loaded
+    [0:00] 100.00%  2 / 2 snapshots A
+    [0:00] 100.00%  3 / 3 snapshots B
+    set    type    count        on disk
+    A      tree     2371      2.962 MiB
+    A      data    38195      4.262 GiB
+    A      all     40566      4.264 GiB
+
+    B      tree     2032      1.570 MiB
+    B      data    12164      1.598 GiB
+    B      all     14196      1.599 GiB
+
+    A ∩ B  tree      101     88.803 KiB
+    A ∩ B  data     2706      1.144 GiB
+    A ∩ B  all      2807      1.144 GiB
+
+    A ∪ B  tree     4302      4.446 MiB
+    A ∪ B  data    47653      4.715 GiB
+    A ∪ B  all     51955      4.720 GiB
+
+    A ∖ B  tree     2270      2.876 MiB
+    A ∖ B  data    35489      3.117 GiB
+    A ∖ B  all     37759      3.120 GiB
+
+    B ∖ A  tree     1931      1.483 MiB
+    B ∖ A  data     9458    464.617 MiB
+    B ∖ A  all     11389    466.100 MiB
+
+    size(A ∩ B) / size(A ∪ B) 24.2% - how much is shared
+    size(A ∖ B) / size(A ∪ B) 66.1% - how much is exclusive to A
+    size(B ∖ A) / size(A ∪ B)  9.6% - how much is exclusive to B
+    size(A ∖ B) / size(A)     73.2% - % of A is unique to it
+    size(B ∖ A) / size(B)     28.5% - % of B is unique to it
+
+
+If you the leave ``-B sn1,sn2,...`` away, the ``-A`` set is compared with the rest of the repository.
+
 Backing up special items and metadata
 *************************************
 
