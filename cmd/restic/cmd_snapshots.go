@@ -208,13 +208,16 @@ func filterLatestSnapshotsInGroup(list data.Snapshots, limit int) data.Snapshots
 // printSnapshotsTable prints a text table of the snapshots in list to stdout,
 // in the order the list is given. The caller is responsible for sorting it beforehand.
 func printSnapshotsTable(stdout io.Writer, list data.Snapshots, reasons []data.KeepReason, compact bool) error {
-	// keep the reasons a snasphot is being kept in a map, so that it doesn't
-	// get lost when the list of snapshots is sorted
-	keepReasons := make(map[restic.ID]data.KeepReason, len(reasons))
+	// map each snapshot ID to its keep reasons so the lookup does not depend on
+	// the ordering of list and reasons
+	var keepReasons map[restic.ID]data.KeepReason
 	if len(reasons) > 0 {
-		for i, sn := range list {
-			id := sn.ID()
-			keepReasons[*id] = reasons[i]
+		keepReasons = make(map[restic.ID]data.KeepReason, len(reasons))
+		for _, r := range reasons {
+			if r.Snapshot == nil || r.Snapshot.ID() == nil {
+				continue
+			}
+			keepReasons[*r.Snapshot.ID()] = r
 		}
 	}
 	// check if any snapshot contains a summary
