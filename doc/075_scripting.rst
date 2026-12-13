@@ -435,6 +435,9 @@ change
 |                  | "M" = file content changed, "U" = metadata changed,          |        |
 |                  | "?" = bitrot detected                                        |        |
 +------------------+--------------------------------------------------------------+--------+
+| ``size``         | File size in bytes (only with ``--sizes``). Uses the second  | uint64 |
+|                  | snapshot unless removed. Zero for non-file entries.          |        |
++------------------+--------------------------------------------------------------+--------+
 
 statistics
 ^^^^^^^^^^
