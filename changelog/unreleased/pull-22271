@@ -7,4 +7,4 @@ opened, so the lock of a restic process that had ended was not considered
 stale, and `unlock` kept it until the handle was closed or the lock was 30
 minutes old. Restic now checks whether the process has ended.
 
-https://github.com/restic/restic/pull/PENDING
+https://github.com/restic/restic/pull/22271
