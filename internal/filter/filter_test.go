@@ -93,6 +93,12 @@ var matchTests = []struct {
 	{"c:/foo/", "c:/foo/bar", true},
 	{"c:/foo/*/test.*", "c:/foo/bar/test.go", true},
 	{"c:/foo/*/bar/test.*", "c:/foo/bar/test.go", false},
+	// A drive-absolute path starts with the volume name, which is part of the
+	// root directory a leading "/" anchors the pattern at.
+	{"/System Volume Information", "C:/System Volume Information", true},
+	{"/System Volume Information", "C:/Windows/System Volume Information", false},
+	{"/bin", "C:/bin/bash", true},
+	{"/bin", "C:/usr/bin/restic", false},
 }
 
 func testpattern(t *testing.T, pattern, path string, shouldMatch bool) {
@@ -183,6 +189,8 @@ var childMatchTests = []struct {
 	{"/foo/*/baz", "/bar/baz", false},
 	{"/**/*", "/foo", true},
 	{"/**/bar", "/foo/bar", true},
+	{"/System Volume Information", "C:", true},
+	{"/System Volume Information", "C:/Windows", false},
 }
 
 func testchildpattern(t *testing.T, pattern, path string, shouldMatch bool) {
