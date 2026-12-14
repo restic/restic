@@ -179,6 +179,16 @@ restic encounters:
 In fact several hosts may use the same repository to backup directories
 and files leading to a greater deduplication.
 
+On the other hand, backing up compressed archives (such as ``.tar.gz`` or
+``.zip`` files) limits deduplication: rebuilding an archive can change much
+of its byte stream even if only one file inside it changed, causing the new
+snapshot to add more data to the repository. If you can recreate the archive,
+backing up its source files directly lets restic reuse more unchanged data
+(and repositories in format version 2 already compress stored data). If you
+need to keep the archive, creating it with ``gzip --rsyncable`` (also
+supported by ``pigz`` and ``zstd``) keeps the effect of a small change local,
+so restic can still deduplicate most of the unchanged parts.
+
 Now is a good time to run ``restic check`` to verify that all data
 is properly stored in the repository. You should run this command regularly
 to make sure the internal structure of the repository is free of errors.
