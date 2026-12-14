@@ -111,7 +111,7 @@ func (c *Comparer) reportChange(path, mode string, node *data.Node) {
 
 func printTextDiffChange(S func(string, ...any), change *Change) {
 	if change.Size != nil {
-		S("%-5s%6d %v", change.Modifier, *change.Size, quote.String(change.Path))
+		S("%-5s%8d %v", change.Modifier, *change.Size, quote.String(change.Path))
 		return
 	}
 	S("%-5s%v", change.Modifier, quote.String(change.Path))
