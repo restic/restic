@@ -1,0 +1,8 @@
+Enhancement: Show file sizes in `diff` with `--sizes`
+
+Use `restic diff --sizes` to see the size of each changed file in bytes.
+This makes it easier to spot large files in a backup. With `--json`, the
+flag adds a `size` field to each change.
+
+https://github.com/restic/restic/issues/22260
+https://github.com/restic/restic/pull/22269
