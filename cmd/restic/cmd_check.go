@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"io/fs"
 	"math/rand"
 	"os"
 	"strconv"
@@ -249,6 +248,35 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 	}
 	defer unlock()
 
+	if len(args) > 0 {
+		// gather all snapshots found in repository
+		snaphotsIDs := restic.NewIDSet()
+		err := repo.List(ctx, restic.SnapshotFile, func(id restic.ID, _ int64) error {
+			snaphotsIDs.Insert(id)
+			return nil
+		})
+		if err != nil {
+			return summary, err
+		}
+
+		argsNew := make([]string, 0, len(args))
+		for _, idStr := range args {
+			idTest, err := restic.ParseID(idStr)
+			if err != nil {
+				argsNew = append(argsNew, idStr)
+				continue
+			}
+
+			// compare with repository snapshots
+			if !snaphotsIDs.Has(idTest) {
+				printer.E("warning: snapshot %v not found in repository, ignored", idStr)
+				continue
+			}
+			argsNew = append(argsNew, idStr)
+		}
+		args = argsNew
+	}
+
 	chkr := checker.New(repo, opts.CheckUnused)
 	err = chkr.LoadSnapshots(ctx, &opts.SnapshotFilter, args)
 	if err != nil {
@@ -350,7 +378,6 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 	})
 
 	for err := range errChan {
-		//errorsFound = true
 		switch e := err.(type) {
 		case *checker.TreeError:
 			printer.E("error for tree %v:\n", e.ID.Str())
@@ -360,22 +387,22 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 			}
 			errorsFound = true
 
-		case *checker.SnapshotError:
-			unwrapped := errors.Unwrap(e.Message)
-			switch unwrapped.(type) {
-			case *fs.PathError:
-				unwrapped = errors.Unwrap(unwrapped)
-				if errors.Is(unwrapped, os.ErrNotExist) {
-					printer.E("%v, ignored", err)
-					continue
-				}
+		case *restic.NoIDByPrefixError:
+			if chkr.IsFiltered() {
+				printer.E("warning: %v, ignored", e)
+				continue
 			}
 
-			printer.E("snapshot error %v: %v", e.ID, e.Message)
+		case *checker.SnapshotError:
+			var noID *restic.NoIDByPrefixError
+			if chkr.IsFiltered() && errors.As(e.Message, &noID) {
+				printer.E("warning: %v, ignored", e)
+				continue
+			}
+
 			brokenSnapshots = append(brokenSnapshots, e.ID)
 			errorsFound = true
-		case *restic.NoIDByPrefixError:
-			printer.E("%v, ignored", err)
+
 		default:
 			summary.NumErrors++
 			printer.E("error: %v\n", err)
