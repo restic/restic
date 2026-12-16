@@ -1,0 +1,10 @@
+Bugfix: Do not hang on a non-regular exclusion tag file
+
+`restic backup --exclude-caches` and `--exclude-if-present` read the tag file
+of every directory they visit. When that file was a FIFO, or a symlink to one,
+opening it blocked forever and the backup never finished.
+
+Restic now checks that the tag file is a regular file before reading it, and
+ignores it otherwise.
+
+https://github.com/restic/restic/issues/22182
