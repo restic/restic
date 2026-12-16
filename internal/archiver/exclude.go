@@ -154,7 +154,11 @@ func isDirExcludedByFile(dir, tagFilename, header string, fsInst fs.FS, warnf fu
 	// From this stage, errors mean tagFilename exists but it is malformed.
 	// Warnings will be generated so that the user is informed that the
 	// indented ignore-action is not performed.
-	f, err := fsInst.OpenFile(tf, fs.O_RDONLY, false)
+	//
+	// Only a regular file can carry the signature. Opening a FIFO blocks until
+	// something writes to it, which would hang the backup forever, so the file
+	// type is checked before anything is read.
+	f, err := fsInst.OpenFile(tf, fs.O_RDONLY, true)
 	if err != nil {
 		warnf("could not open exclusion tagfile: %v", err)
 		return false
@@ -162,6 +166,19 @@ func isDirExcludedByFile(dir, tagFilename, header string, fsInst fs.FS, warnf fu
 	defer func() {
 		_ = f.Close()
 	}()
+	fi, err := f.Stat()
+	if err != nil {
+		warnf("could not stat exclusion tagfile %q: %v\n", tf, err)
+		return false
+	}
+	if !fi.Mode.IsRegular() {
+		warnf("exclusion tagfile %q is not a regular file, ignoring it\n", tf)
+		return false
+	}
+	if err = f.MakeReadable(); err != nil {
+		warnf("could not open exclusion tagfile: %v", err)
+		return false
+	}
 	buf := make([]byte, len(header))
 	_, err = io.ReadFull(f, buf)
 	// EOF is handled with a dedicated message, otherwise the warning were too cryptic
