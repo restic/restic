@@ -1,0 +1,15 @@
+Bugfix: Correctly handle escaped characters in rclone and sftp commands
+
+When parsing the command and arguments for the `rclone` and `sftp`
+backends, and for the password command, restic treated a backslash both
+as an escape character and as an argument separator. As a result an
+escaped quote in the middle of an argument, such as `foo\"bar`, was split
+into two arguments instead of becoming the single argument `foo"bar`, and
+a quoted section placed directly next to other text was split apart as
+well.
+
+Restic now treats a backslash purely as an escape for the following
+character and keeps adjacent quoted sections within the same argument,
+matching the behavior of a POSIX shell.
+
+https://github.com/restic/restic/pull/22277
