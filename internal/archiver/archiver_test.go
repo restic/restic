@@ -1286,6 +1286,63 @@ func TestArchiverSaveTree(t *testing.T) {
 	}
 }
 
+// TestArchiverSaveTreeVirtual checks that a virtual directory (used for the
+// host name of UNC paths on Windows) is stored without accessing the file
+// system and that its tree blob is deterministic.
+func TestArchiverSaveTreeVirtual(t *testing.T) {
+	src := TestDir{
+		"share": TestDir{
+			"file": TestFile{Content: "foo"},
+		},
+	}
+
+	tempdir, repo := prepareTempdirRepoSrc(t, src)
+	back := rtest.Chdir(t, tempdir)
+	defer back()
+
+	testFS := fs.Track{FS: fs.NewLocal()}
+
+	save := func() restic.ID {
+		arch := New(repo, testFS, Options{})
+		arch.summary = &Summary{}
+
+		// "host" has no counterpart on the file system, FileInfoPath is empty
+		atree := &tree{Nodes: map[string]tree{
+			"host": {Virtual: true, Nodes: map[string]tree{
+				"share": {Path: "share", Explicit: true},
+			}},
+		}}
+
+		var treeID restic.ID
+		err := repo.WithBlobUploader(context.TODO(), func(ctx context.Context, uploader restic.BlobSaverWithAsync) error {
+			wg, ctx := errgroup.WithContext(ctx)
+			arch.runWorkers(ctx, wg, uploader)
+
+			fn, _, err := arch.saveTree(ctx, "/", atree, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			fnr := fn.take(ctx)
+			if fnr.err != nil {
+				t.Fatal(fnr.err)
+			}
+			treeID = *fnr.node.Subtree
+
+			arch.stopWorkers()
+			return wg.Wait()
+		})
+		rtest.OK(t, err)
+		return treeID
+	}
+
+	treeID := save()
+	TestEnsureTree(context.TODO(), t, "/", repo, treeID, TestDir{"host": src})
+
+	// the metadata of the virtual directory must not change between backups
+	rtest.Equals(t, treeID, save())
+}
+
 func TestArchiverSnapshot(t *testing.T) {
 	var tests = []struct {
 		name    string

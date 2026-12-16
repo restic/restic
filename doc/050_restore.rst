@@ -79,6 +79,19 @@ ignore the casing of paths.
 There are also ``--include-file``, ``--exclude-file``, ``--iinclude-file`` and
 ``--iexclude-file`` flags that read the include and exclude patterns from a file.
 
+.. _restore-unc-paths:
+
+Snapshots of UNC paths that were created with restic versions before 0.20.0 store the
+server and share as a single directory named ``\\server\share``. Restoring such a
+snapshot as a whole fails with ``invalid child node name``. Instead, restore the share
+directory explicitly:
+
+.. code-block:: console
+
+    $ restic -r /srv/restic-repo restore 79766175:/\\server\share --target C:\restore
+
+This restores the contents of the share directly into ``C:\restore``.
+
 Restoring symbolic links on Windows is only possible when the user has the
 ``SeCreateSymbolicLinkPrivilege`` privilege or is running as administrator. This is a
 restriction of Windows, not restic.

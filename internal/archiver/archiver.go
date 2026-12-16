@@ -670,7 +670,16 @@ func join(elem ...string) string {
 func (arch *Archiver) saveTree(ctx context.Context, snPath string, atree *tree, previous data.TreeNodeIterator, complete fileCompleteFunc) (futureNode, int, error) {
 
 	var node *data.Node
-	if snPath != "/" {
+	if snPath != "/" && atree.Virtual {
+		// virtual directory without a counterpart on the file system, e.g.
+		// the host name of a UNC path on Windows. Use fixed metadata so that
+		// the resulting tree blob does not change between backups.
+		node = &data.Node{
+			Name: path.Base(snPath),
+			Type: data.NodeTypeDir,
+			Mode: os.ModeDir | 0o755,
+		}
+	} else if snPath != "/" {
 		if atree.FileInfoPath == "" {
 			return futureNode{}, 0, errors.Errorf("FileInfoPath for %q is empty", snPath)
 		}
