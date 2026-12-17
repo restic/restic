@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"math"
 	"sort"
 	"time"
 
@@ -52,7 +53,9 @@ func (b *jsonProgress) Update(total, processed Counter, errors uint, currentFile
 	}
 
 	if total.Bytes > 0 {
-		status.PercentDone = float64(processed.Bytes) / float64(total.Bytes)
+		// A file can grow while it is backed up, so more bytes can be processed
+		// than the scanner counted. Do not report more than 100%.
+		status.PercentDone = math.Min(float64(processed.Bytes)/float64(total.Bytes), 1)
 	}
 
 	for filename := range currentFiles {
