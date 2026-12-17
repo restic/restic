@@ -1,0 +1,7 @@
+Bugfix: Do not report a nonsensical remaining time in the JSON backup progress
+
+When a file grew while it was backed up, the `backup` command reported an
+absurdly large `seconds_remaining` value in its JSON progress output. It now
+omits the remaining time in that case.
+
+https://github.com/restic/restic/pull/22283
