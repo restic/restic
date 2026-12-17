@@ -70,7 +70,7 @@ Usage help is available:
           --no-cache                         do not use a local cache
           --no-extra-verify                  skip additional verification of data before upload (see documentation)
           --no-lock                          do not lock the repository, this allows some operations on read-only repositories
-      -o, --option key=value                 set extended option (key=value, can be specified multiple times)
+      -o, --option key=value                 set extended option (key=value, repeatable; see 'restic options')
           --pack-size size                   set target pack size in MiB, created pack files may be larger (default: $RESTIC_PACK_SIZE)
           --password-command command         shell command to obtain the repository password from (default: $RESTIC_PASSWORD_COMMAND)
       -p, --password-file file               file to read the repository password from (default: $RESTIC_PASSWORD_FILE)
@@ -156,7 +156,7 @@ command:
           --no-cache                         do not use a local cache
           --no-extra-verify                  skip additional verification of data before upload (see documentation)
           --no-lock                          do not lock the repository, this allows some operations on read-only repositories
-      -o, --option key=value                 set extended option (key=value, can be specified multiple times)
+      -o, --option key=value                 set extended option (key=value, repeatable; see 'restic options')
           --pack-size size                   set target pack size in MiB, created pack files may be larger (default: $RESTIC_PACK_SIZE)
           --password-command command         shell command to obtain the repository password from (default: $RESTIC_PASSWORD_COMMAND)
       -p, --password-file file               file to read the repository password from (default: $RESTIC_PASSWORD_FILE)
@@ -182,6 +182,16 @@ on the status at will.
 
 Setting the ``RESTIC_PROGRESS_FPS`` environment variable or sending a ``SIGUSR1``
 signal prints a status report even when ``--quiet`` was specified.
+
+Extended options
+----------------
+
+Extended options let you adjust settings specific to a backend or feature.
+Run ``restic options`` to list the available keys and their descriptions.
+
+Use ``-o key=value`` or ``--option key=value`` to set an option. For example,
+``-o gs.connections=10`` limits the Google Cloud Storage backend to ten
+concurrent connections. Repeat ``-o`` to set more than one option.
 
 Managing tags
 -------------
