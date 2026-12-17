@@ -7,3 +7,5 @@ now warns that the filter is ignored and processes the given snapshots,
 restoring the behavior before 0.20.0.
 
 https://github.com/restic/restic/issues/22284
+
+https://github.com/restic/restic/pull/22285
