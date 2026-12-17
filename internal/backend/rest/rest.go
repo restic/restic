@@ -56,14 +56,34 @@ const (
 
 // Open opens the REST backend with the given config.
 func Open(_ context.Context, cfg Config, rt http.RoundTripper, _ func(string, ...any)) (*Backend, error) {
+	repoURL := cfg.URL
+	if cfg.OIDC.enabled() {
+		username := cfg.URL.User.Username()
+		password, _ := cfg.URL.User.Password()
+		if username != "" || password != "" {
+			return nil, errors.Fatal("rest: OIDC authentication cannot be combined with a username or password (in the URL or in RESTIC_REST_USERNAME/RESTIC_REST_PASSWORD)")
+		}
+
+		// do not send an (empty) basic auth header
+		u := *cfg.URL
+		u.User = nil
+		repoURL = &u
+
+		ort, err := newOIDCTransport(rt, cfg.OIDC, repoURL)
+		if err != nil {
+			return nil, err
+		}
+		rt = ort
+	}
+
 	// use url without trailing slash for layout
-	url := cfg.URL.String()
+	url := repoURL.String()
 	if url[len(url)-1] == '/' {
 		url = url[:len(url)-1]
 	}
 
 	be := &Backend{
-		url:         cfg.URL,
+		url:         repoURL,
 		client:      http.Client{Transport: rt},
 		Layout:      layout.NewRESTLayout(url),
 		connections: cfg.Connections,
@@ -95,7 +115,7 @@ func Create(ctx context.Context, cfg Config, rt http.RoundTripper, errorLog func
 		return nil, errors.New("config file already exists")
 	}
 
-	url := *cfg.URL
+	url := *be.url
 	values := url.Query()
 	values.Set("create", "true")
 	url.RawQuery = values.Encode()
@@ -177,6 +197,11 @@ func (b *Backend) IsNotExist(err error) bool {
 
 func (b *Backend) IsPermanentError(err error) bool {
 	if b.IsNotExist(err) {
+		return true
+	}
+
+	var terr *oidcTokenError
+	if errors.As(err, &terr) && terr.permanent {
 		return true
 	}
 

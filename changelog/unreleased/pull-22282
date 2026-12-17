@@ -1,0 +1,12 @@
+Enhancement: Support OAuth2 client credentials for the REST backend
+
+The REST backend can now authenticate with an OAuth2 access token instead of
+a username and password. Restic obtains the token with the client credentials
+grant, for example from Keycloak, and sends it as a bearer token. This allows
+running the REST server behind an authenticating reverse proxy such as
+oauth2-proxy. The token is configured with the environment variables
+`RESTIC_REST_OIDC_TOKEN_URL`, `RESTIC_REST_OIDC_CLIENT_ID`,
+`RESTIC_REST_OIDC_CLIENT_SECRET_FILE` and optionally `RESTIC_REST_OIDC_SCOPE`.
+Restic requests a new token before the current one expires.
+
+https://github.com/restic/restic/pull/22282
