@@ -231,6 +231,27 @@ variables as well:
     $ export RESTIC_REST_USERNAME=<MY_REST_SERVER_USERNAME>
     $ export RESTIC_REST_PASSWORD=<MY_REST_SERVER_PASSWORD>
 
+Instead of a username and password, restic can send an OAuth2 access token
+which it obtains with the client credentials grant, for example from Keycloak.
+This is meant for a REST server behind an authenticating reverse proxy, such as
+oauth2-proxy, which validates the token and passes the user name to the REST
+server (see the ``--proxy-auth-username`` option of rest-server).
+
+.. code-block:: console
+
+    $ export RESTIC_REST_OIDC_TOKEN_URL=https://<KEYCLOAK_HOST>/realms/<REALM>/protocol/openid-connect/token
+    $ export RESTIC_REST_OIDC_CLIENT_ID=<CLIENT_ID>
+    $ export RESTIC_REST_OIDC_CLIENT_SECRET_FILE=<FILE_CONTAINING_THE_CLIENT_SECRET>
+    $ export RESTIC_REST_OIDC_SCOPE=<OPTIONAL_SPACE_SEPARATED_SCOPES>
+
+The client secret is read from the file. Restic sends the token as
+``Authorization: Bearer <token>`` with every request to the repository server
+and requests a new token shortly before the current one expires. If the server
+answers a request with ``401 Unauthorized``, restic requests a new token and
+repeats the request once. If no token can be obtained, no request is sent to
+the server. The token URL must use HTTPS unless it points to ``localhost``.
+These variables cannot be combined with a username or password.
+
 If you use TLS, restic will use the system's CA certificates to verify the
 server certificate. When the verification fails, restic refuses to proceed and
 exits with an error. If you have your own self-signed certificate, or a custom
