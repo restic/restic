@@ -66,22 +66,32 @@ func newProgress(printer ProgressPrinter, interval time.Duration) *Progress {
 				return
 			}
 
-			var secondsRemaining uint64
-			if p.scanFinished {
-				rate := p.estimator.rate(time.Now())
-				tooSlowCutoff := 1024.
-				if rate <= tooSlowCutoff {
-					secondsRemaining = 0
-				} else {
-					todo := float64(p.total.Bytes - p.processed.Bytes)
-					secondsRemaining = uint64(todo / rate)
-				}
-			}
-
-			p.printer.Update(p.total, p.processed, p.errors, p.currentFiles, p.start, secondsRemaining)
+			p.printer.Update(p.total, p.processed, p.errors, p.currentFiles, p.start, p.secondsRemaining(time.Now()))
 		}
 	})
 	return p
+}
+
+// secondsRemaining estimates how long the backup still needs, based on the
+// bytes processed so far. It returns zero if no estimate is available.
+func (p *Progress) secondsRemaining(now time.Time) uint64 {
+	if !p.scanFinished {
+		return 0
+	}
+
+	rate := p.estimator.rate(now)
+	tooSlowCutoff := 1024.
+	if rate <= tooSlowCutoff {
+		return 0
+	}
+
+	// A file can grow while it is backed up, so more bytes can be processed
+	// than the scanner counted. Do not report a nonsensical remaining time.
+	if p.processed.Bytes >= p.total.Bytes {
+		return 0
+	}
+
+	return uint64(float64(p.total.Bytes-p.processed.Bytes) / rate)
 }
 
 // Error is the error callback function for the archiver, it prints the error and returns nil.

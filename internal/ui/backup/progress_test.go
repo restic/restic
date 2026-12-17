@@ -72,3 +72,34 @@ func TestProgress(t *testing.T) {
 		t.Errorf("id not stored (has %v)", prnt.id)
 	}
 }
+
+func TestProgressSecondsRemaining(t *testing.T) {
+	start := time.Now()
+	newTestProgress := func() *Progress {
+		p := &Progress{
+			start:        start,
+			estimator:    *newRateEstimator(start),
+			scanStarted:  true,
+			scanFinished: true,
+		}
+		// one MiB within two seconds is fast enough to get an estimate
+		p.estimator.recordBytes(start.Add(time.Second), 1<<20)
+		return p
+	}
+
+	p := newTestProgress()
+	p.total = Counter{Bytes: 2 << 20}
+	p.processed = Counter{Bytes: 1 << 20}
+	if got := p.secondsRemaining(start.Add(2 * time.Second)); got != 2 {
+		t.Fatalf("expected 2 seconds remaining, got %v", got)
+	}
+
+	// a file can grow while it is backed up, which results in more processed
+	// bytes than the scanner counted
+	p = newTestProgress()
+	p.total = Counter{Bytes: 1 << 20}
+	p.processed = Counter{Bytes: 2 << 20}
+	if got := p.secondsRemaining(start.Add(2 * time.Second)); got != 0 {
+		t.Fatalf("expected no remaining time estimate, got %v seconds", got)
+	}
+}

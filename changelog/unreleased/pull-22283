@@ -1,0 +1,8 @@
+Bugfix: Do not report a nonsensical remaining time or percent in the JSON backup progress
+
+When a file grew while it was backed up, the `backup` command reported an
+absurdly large `seconds_remaining` value and a `percent_done` above 100% in
+its JSON progress output. It now omits the remaining time and caps the
+percentage at 100% in that case.
+
+https://github.com/restic/restic/pull/22283
