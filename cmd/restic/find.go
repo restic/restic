@@ -4,6 +4,7 @@ import (
 	"os"
 
 	"github.com/restic/restic/internal/data"
+	"github.com/restic/restic/internal/restic"
 	"github.com/spf13/pflag"
 )
 
@@ -43,4 +44,16 @@ func finalizeSnapshotFilter(filt *data.SnapshotFilter) {
 	if len(filt.Hosts) == 1 && filt.Hosts[0] == "" {
 		filt.Hosts = nil
 	}
+}
+
+// warnUnusedSnapshotFilter reports whether err is the non-fatal
+// ErrUnusedSnapshotFilter notification from SnapshotFilter.FindAll and,
+// if so, warns that the snapshot filter was ignored because explicit
+// snapshot IDs were given.
+func warnUnusedSnapshotFilter(printer restic.Printer, err error) bool {
+	if err != data.ErrUnusedSnapshotFilter {
+		return false
+	}
+	printer.E("Ignoring \"filters\": %v", err)
+	return true
 }
