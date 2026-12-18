@@ -350,7 +350,6 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 	})
 
 	for err := range errChan {
-		//errorsFound = true
 		switch e := err.(type) {
 		case *checker.TreeError:
 			printer.E("error for tree %v:\n", e.ID.Str())
@@ -362,20 +361,26 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 
 		case *checker.SnapshotError:
 			unwrapped := errors.Unwrap(e.Message)
+			printer.E("unwrapped *checker.SnapshotError is of type '%T'", unwrapped)
 			switch unwrapped.(type) {
 			case *fs.PathError:
 				unwrapped = errors.Unwrap(unwrapped)
 				if errors.Is(unwrapped, os.ErrNotExist) {
-					printer.E("%v, ignored", err)
+					printer.E("warning: %v, ignored", err)
+					continue
+				}
+			default:
+				printer.E("message type is of type '%T'", e.Message)
+				if strings.Contains(e.Message.Error(), "does not exist") {
+					printer.E("warning: %v, ignored", err)
 					continue
 				}
 			}
 
-			printer.E("snapshot error %v: %v", e.ID, e.Message)
 			brokenSnapshots = append(brokenSnapshots, e.ID)
 			errorsFound = true
 		case *restic.NoIDByPrefixError:
-			printer.E("%v, ignored", err)
+			printer.E("warning: %v, ignored", err)
 		default:
 			summary.NumErrors++
 			printer.E("error: %v\n", err)
