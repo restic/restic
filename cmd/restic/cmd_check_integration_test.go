@@ -4,8 +4,16 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
+	"net/http/httptest"
+	"path/filepath"
 
+	"github.com/johannesboyne/gofakes3"
+	"github.com/johannesboyne/gofakes3/backend/s3mem"
+
+	"github.com/restic/restic/internal/data"
 	"github.com/restic/restic/internal/global"
+	"github.com/restic/restic/internal/repository"
 	rtest "github.com/restic/restic/internal/test"
 )
 
@@ -138,3 +146,59 @@ func TestCheckWithSnaphotFilter(t *testing.T) {
 		}
 	}
 }
+
+// restic check non-existing-snapshot, against an in-process fake S3 server
+func TestCheckNonExistingSnapshotS3(t *testing.T) {
+	env, cleanup := withTestEnvironment(t)
+	defer cleanup()
+
+	// test mock S3 backend
+	server := httptest.NewServer(gofakes3.New(s3mem.New()).Server())
+	defer server.Close()
+
+	t.Setenv("AWS_ACCESS_KEY_ID", "test-key")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
+	env.gopts.Repo = "s3:" + server.URL + "/restic-test/repo"
+
+	err := withTermStatus(t, env.gopts, func(ctx context.Context, gopts global.Options) error {
+		return runInit(ctx, InitOptions{}, gopts, nil, gopts.Term)
+	})
+	rtest.OK(t, err)
+
+	rtest.SetupTarTestFixture(t, env.testdata, filepath.Join("testdata", "backup-data.tar.gz"))
+	testRunBackup(t, env.testdata+"/0", []string{"0/9"}, BackupOptions{}, env.gopts)
+
+	err = withTermStatus(t, env.gopts, func(ctx context.Context, gopts global.Options) error {
+		_, err := runCheck(ctx, CheckOptions{}, gopts, []string{"1d20477115fb872069a28a80ffb95a82cb8b1b1920de046a68c0195da63f30ca"}, gopts.Term)
+		return err
+	})
+	rtest.OK(t, err)
+
+	err = withTermStatus(t, env.gopts, func(ctx context.Context, gopts global.Options) error {
+		_, err := runCheck(ctx, CheckOptions{}, gopts, []string{"deadbeef"}, gopts.Term)
+		return err
+	})
+	rtest.OK(t, err)
+}
+
+func TestCheckNonExistingSnapshot(t *testing.T) {
+	env, cleanup := withTestEnvironment(t)
+	defer cleanup()
+
+	// test local backend
+	testSetupBackupData(t, env)
+	testRunBackup(t, env.testdata+"/0", []string{"0/9"}, BackupOptions{}, env.gopts)
+
+	err := withTermStatus(t, env.gopts, func(ctx context.Context, gopts global.Options) error {
+		_, err := runCheck(ctx, CheckOptions{}, gopts, []string{"1d20477115fb872069a28a80ffb95a82cb8b1b1920de046a68c0195da63f30ca"}, gopts.Term)
+		return err
+	})
+	rtest.OK(t, err)
+
+	err = withTermStatus(t, env.gopts, func(ctx context.Context, gopts global.Options) error {
+		_, err := runCheck(ctx, CheckOptions{}, gopts, []string{"deadbeef"}, gopts.Term)
+		return err
+	})
+	rtest.OK(t, err)
+}
+
