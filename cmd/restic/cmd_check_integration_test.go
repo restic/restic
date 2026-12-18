@@ -2,18 +2,15 @@ package main
 
 import (
 	"context"
-	"strings"
-	"testing"
-	"time"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
+	"testing"
 
 	"github.com/johannesboyne/gofakes3"
 	"github.com/johannesboyne/gofakes3/backend/s3mem"
 
-	"github.com/restic/restic/internal/data"
 	"github.com/restic/restic/internal/global"
-	"github.com/restic/restic/internal/repository"
 	rtest "github.com/restic/restic/internal/test"
 )
 
@@ -201,4 +198,3 @@ func TestCheckNonExistingSnapshot(t *testing.T) {
 	})
 	rtest.OK(t, err)
 }
-
