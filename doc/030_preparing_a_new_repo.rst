@@ -522,6 +522,14 @@ For authentication export one of the following variables:
     # For SAS
     $ export AZURE_ACCOUNT_SAS=<SAS_TOKEN>
 
+When using a SAS token, make sure that it allows listing, reading, writing and
+deleting blobs in the repository container. Restic creates lock files and deletes them
+again, and commands such as ``forget`` and ``prune``
+delete data, so a read-only token is not sufficient for normal use. A
+container-level SAS token can be
+used to restrict access to the repository container, but
+it cannot create the container, so create the container beforehand when using such a token. 
+
 For authentication using ``az login`` ensure the user has
 the minimum permissions of the role assignment ``Storage Blob Data Contributor`` on Azure RBAC
 for the storage account.
