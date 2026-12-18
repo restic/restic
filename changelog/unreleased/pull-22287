@@ -8,4 +8,4 @@ item is looked up with the folders above it, so the cost depends on the depth
 of a path rather than on the number of patterns. Patterns with wildcards,
 relative and negated patterns are matched as before.
 
-https://github.com/restic/restic/pull/PENDING
+https://github.com/restic/restic/pull/22287
