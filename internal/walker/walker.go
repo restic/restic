@@ -3,6 +3,7 @@ package walker
 import (
 	"context"
 	"path"
+	"slices"
 
 	"github.com/pkg/errors"
 
@@ -37,7 +38,11 @@ type WalkVisitor struct {
 // error, it is passed up the call stack. The trees in ignoreTrees are not
 // walked. If walkFn ignores trees, these are added to the set.
 func Walk(ctx context.Context, repo restic.BlobLoader, root restic.ID, visitor WalkVisitor) error {
-	tree, err := data.LoadTree(ctx, repo, root)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	loader := data.NewTreeLoader(ctx, repo)
+
+	tree, err := loader.Load(root).Wait(ctx)
 	err = visitor.ProcessNode(root, "/", nil, err)
 
 	if err != nil {
@@ -47,17 +52,27 @@ func Walk(ctx context.Context, repo restic.BlobLoader, root restic.ID, visitor W
 		return err
 	}
 
-	return walk(ctx, repo, "/", root, tree, visitor)
+	return walk(ctx, loader, "/", root, tree, visitor)
 }
 
 // walk recursively traverses the tree, ignoring subtrees when the ID of the
 // subtree is in ignoreTrees. If err is nil and ignore is true, the subtree ID
 // will be added to ignoreTrees by walk.
-func walk(ctx context.Context, repo restic.BlobLoader, prefix string, parentTreeID restic.ID, tree data.TreeNodeIterator, visitor WalkVisitor) (err error) {
+func walk(ctx context.Context, loader *data.TreeLoader, prefix string, parentTreeID restic.ID, tree []data.NodeOrError, visitor WalkVisitor) (err error) {
 	if visitor.EnforceTreeOrder {
-		tree = data.EnforceTreeOrder(tree)
+		tree = slices.Collect(data.EnforceTreeOrder(slices.Values(tree)))
 	}
-	for item := range tree {
+	// Load the trees of the folders in this one ahead of the walk reaching
+	// them. The walk loads the tree of every folder it reaches, before asking
+	// whether to enter it.
+	subtrees := loader.Lookahead()
+	for i, item := range tree {
+		if item.Error == nil && item.Node.Type == data.NodeTypeDir && item.Node.Subtree != nil {
+			subtrees.Add(i, *item.Node.Subtree)
+		}
+	}
+	subtrees.Start()
+	for i, item := range tree {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -103,7 +118,14 @@ func walk(ctx context.Context, repo restic.BlobLoader, prefix string, parentTree
 			return errors.Errorf("subtree for node %q in tree %q is nil", node.Name, p)
 		}
 
-		subtree, err := data.LoadTree(ctx, repo, *node.Subtree)
+		loading := subtrees.Take(i)
+		if loading == nil {
+			loading = loader.Load(*node.Subtree)
+		}
+		subtree, err := loading.Wait(ctx)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		err = visitor.ProcessNode(parentTreeID, p, node, err)
 		if err != nil {
 			if err == ErrSkipNode {
@@ -113,7 +135,7 @@ func walk(ctx context.Context, repo restic.BlobLoader, prefix string, parentTree
 			return err
 		}
 
-		err = walk(ctx, repo, p, *node.Subtree, subtree, visitor)
+		err = walk(ctx, loader, p, *node.Subtree, subtree, visitor)
 		if err != nil {
 			return err
 		}
