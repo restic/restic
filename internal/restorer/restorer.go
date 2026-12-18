@@ -143,7 +143,10 @@ func (res *Restorer) traverseTree(ctx context.Context, target string, treeID res
 			return err
 		}
 	}
-	childFilenames, hasRestored, err := res.traverseTreeInner(ctx, target, location, treeID, visitor)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	loader := data.NewTreeLoader(ctx, res.repo)
+	childFilenames, hasRestored, err := res.traverseTreeInner(ctx, loader, target, location, treeID, loader.Load(treeID), visitor)
 	if err != nil {
 		return err
 	}
@@ -154,9 +157,30 @@ func (res *Restorer) traverseTree(ctx context.Context, target string, treeID res
 	return err
 }
 
-func (res *Restorer) traverseTreeInner(ctx context.Context, target, location string, treeID restic.ID, visitor treeVisitor) (filenames []string, hasRestored bool, err error) {
+// enters reports whether traverseTreeInner enters the folder of this item.
+// It makes the same checks, in the same order.
+func (res *Restorer) enters(item data.NodeOrError, target, location string) bool {
+	if item.Error != nil || item.Node.Type != data.NodeTypeDir || item.Node.Subtree == nil {
+		return false
+	}
+	nodeName := filepath.Base(filepath.Join(string(filepath.Separator), item.Node.Name))
+	if nodeName != item.Node.Name {
+		return false
+	}
+	nodeTarget := filepath.Join(target, nodeName)
+	if target == nodeTarget || !fs.HasPathPrefix(target, nodeTarget) {
+		return false
+	}
+	_, childMayBeSelected := res.SelectFilter(filepath.Join(location, nodeName), true)
+	return childMayBeSelected
+}
+
+func (res *Restorer) traverseTreeInner(ctx context.Context, loader *data.TreeLoader, target, location string, treeID restic.ID, loading *data.LoadingTree, visitor treeVisitor) (filenames []string, hasRestored bool, err error) {
 	debug.Log("%v %v %v", target, location, treeID)
-	tree, err := data.LoadTree(ctx, res.repo, treeID)
+	nodes, err := loading.Wait(ctx)
+	if ctx.Err() != nil {
+		return nil, hasRestored, ctx.Err()
+	}
 	if err != nil {
 		debug.Log("error loading tree %v: %v", treeID, err)
 		// the expected directory content is unknown, force disable deletion
@@ -170,7 +194,24 @@ func (res *Restorer) traverseTreeInner(ctx context.Context, target, location str
 	}
 
 	// Skip out-of-order names to prevent symlink attacks based on duplicate names.
-	for item := range data.EnforceTreeOrder(tree) {
+	tree := slices.Collect(data.EnforceTreeOrder(slices.Values(nodes)))
+
+	// Load the trees of the folders this traversal enters ahead of it
+	// reaching them. Only folders it enters are loaded: a folder the
+	// selection leaves out is not read.
+	subtrees := loader.Lookahead()
+	for i, item := range tree {
+		if item.Error != nil && !errors.Is(item.Error, data.ErrTreeNotOrdered) {
+			break
+		}
+		if res.enters(item, target, location) {
+			subtrees.Add(i, *item.Node.Subtree)
+		}
+	}
+	subtrees.Start()
+
+	for i, item := range tree {
+		subtree := subtrees.Take(i)
 		if errors.Is(item.Error, data.ErrTreeNotOrdered) {
 			debug.Log("unordered node in tree %v: %v", treeID, item.Error)
 			if err := res.sanitizeError(location, item.Error); err != nil {
@@ -256,7 +297,10 @@ func (res *Restorer) traverseTreeInner(ctx context.Context, target, location str
 			var childFilenames []string
 
 			if childMayBeSelected {
-				childFilenames, childHasRestored, err = res.traverseTreeInner(ctx, nodeTarget, nodeLocation, *node.Subtree, visitor)
+				if subtree == nil {
+					subtree = loader.Load(*node.Subtree)
+				}
+				childFilenames, childHasRestored, err = res.traverseTreeInner(ctx, loader, nodeTarget, nodeLocation, *node.Subtree, subtree, visitor)
 				err = res.sanitizeError(nodeLocation, err)
 				if err != nil {
 					return nil, hasRestored, err

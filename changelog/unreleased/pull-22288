@@ -1,0 +1,11 @@
+Enhancement: Load trees ahead when listing and restoring snapshots
+
+`ls`, `find`, `stats`, `dump` and `restore` walk a snapshot one folder after
+the other and loaded the tree of each folder only when they reached it. With
+many folders most of their time went to loading trees one at a time, and with
+a cold cache to downloading them one at a time. The trees of the folders they
+will enter are now loaded a few at a time, ahead of them. Listing a snapshot
+of 100,000 files in 2,000 folders from a local repository takes about half as
+long, and restoring it about a third less.
+
+https://github.com/restic/restic/pull/22288
