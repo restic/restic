@@ -8,4 +8,4 @@ will enter are now loaded a few at a time, ahead of them. Listing a snapshot
 of 100,000 files in 2,000 folders from a local repository takes about half as
 long, and restoring it about a third less.
 
-https://github.com/restic/restic/pull/PENDING
+https://github.com/restic/restic/pull/22288
