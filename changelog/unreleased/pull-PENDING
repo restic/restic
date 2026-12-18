@@ -1,0 +1,11 @@
+Enhancement: Look up include patterns that name one path
+
+`restore --include` and `--include-file` with many patterns that each name
+one path, such as a list of files and folders chosen for a restore, matched
+every item restic walked against every pattern. Restoring a hundred thousand
+chosen files could take hours. Such patterns are now kept in a set and each
+item is looked up with the folders above it, so the cost depends on the depth
+of a path rather than on the number of patterns. Patterns with wildcards,
+relative and negated patterns are matched as before.
+
+https://github.com/restic/restic/pull/PENDING
