@@ -83,6 +83,9 @@ func collectAllSnapshots(ctx context.Context, opts CopyOptions,
 		err := opts.SnapshotFilter.FindAll(ctx, srcSnapshotLister, srcRepo, args, func(_ string, sn *data.Snapshot, err error) error {
 			// check whether the destination has a snapshot with the same persistent ID which has similar snapshot fields
 			if err != nil {
+				if warnUnusedSnapshotFilter(printer, err) {
+					return nil
+				}
 				if !yield(nil, err) {
 					return errSentinelEndIteration
 				}

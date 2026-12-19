@@ -329,6 +329,9 @@ func runRewrite(ctx context.Context, opts RewriteOptions, gopts global.Options, 
 	changedCount := 0
 	err = opts.SnapshotFilter.FindAll(ctx, snapshotLister, repo, args, func(_ string, sn *data.Snapshot, err error) error {
 		if err != nil {
+			if warnUnusedSnapshotFilter(printer, err) {
+				return nil
+			}
 			return err
 		}
 		printer.P("\n%v", sn)

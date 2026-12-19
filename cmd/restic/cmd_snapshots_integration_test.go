@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -117,4 +118,31 @@ func TestSnapshotsReverse(t *testing.T) {
 			rtest.Equals(t, secondSnapshotID, snapshots[1].ID.String(), "expected newest snapshot last by default")
 		}
 	}
+}
+
+// TestSnapshotsExplicitIDWithHostFilter covers the regression from #22284:
+// with RESTIC_HOST set, listing an explicit snapshot ID must warn that the
+// filter is ignored and show the snapshot instead of failing.
+func TestSnapshotsExplicitIDWithHostFilter(t *testing.T) {
+	env, cleanup := withTestEnvironment(t)
+	defer cleanup()
+
+	secondSnapshotID := snapshotsGroupTestData(t, env, true)
+
+	t.Setenv("RESTIC_HOST", "test-host")
+	opts := SnapshotOptions{}
+	finalizeSnapshotFilter(&opts.SnapshotFilter)
+
+	buf, errBuf, err := withCaptureStdoutStderr(t, env.gopts, func(ctx context.Context, gopts global.Options) error {
+		gopts.JSON = true
+		return runSnapshots(ctx, opts, gopts, []string{secondSnapshotID}, gopts.Term)
+	})
+	rtest.OK(t, err)
+	rtest.Assert(t, strings.Contains(errBuf.String(), `Ignoring "filters": explicit snapshot ids are given`),
+		"expected unused filter warning on stderr, got %q", errBuf.String())
+
+	snapshots := []Snapshot{}
+	rtest.OK(t, json.Unmarshal(buf.Bytes(), &snapshots))
+	rtest.Assert(t, len(snapshots) == 1, "expected only one snapshot, got %d", len(snapshots))
+	rtest.Equals(t, snapshots[0].ID.String(), secondSnapshotID, "unexpected snapshot ID")
 }
