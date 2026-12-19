@@ -405,7 +405,8 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 			errorsFound = true
 
 		default:
-			printer.E("  %v\n", err)
+			summary.NumErrors++
+			printer.E("error: %v\n", err)
 			errorsFound = true
 		}
 	}
