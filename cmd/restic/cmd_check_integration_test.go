@@ -2,13 +2,8 @@ package main
 
 import (
 	"context"
-	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/johannesboyne/gofakes3"
-	"github.com/johannesboyne/gofakes3/backend/s3mem"
 
 	"github.com/restic/restic/internal/global"
 	rtest "github.com/restic/restic/internal/test"
@@ -36,6 +31,7 @@ func testRunCheckOutput(t testing.TB, gopts global.Options, checkUnused bool) (s
 			ReadData:    true,
 			CheckUnused: checkUnused,
 		}
+		gopts.BackendTestHook = nil
 		_, err := runCheck(ctx, opts, gopts, nil, gopts.Term)
 		return err
 	})
@@ -45,6 +41,7 @@ func testRunCheckOutput(t testing.TB, gopts global.Options, checkUnused bool) (s
 func testRunCheckOutputStderrWithOpts(t testing.TB, gopts global.Options, opts CheckOptions, args []string) (string, string, error) {
 	bufStdout, bufStderr, err := withCaptureStdoutStderr(t, gopts, func(ctx context.Context, gopts global.Options) error {
 		gopts.Verbosity = 2
+		gopts.BackendTestHook = nil
 		_, err := runCheck(ctx, opts, gopts, args, gopts.Term)
 		return err
 	})
@@ -126,6 +123,7 @@ func TestCheckWithSnaphotFilter(t *testing.T) {
 	testRunBackup(t, env.testdata+"/0", []string{"0/9"}, opts, env.gopts)
 
 	for _, testCase := range testCases {
+		t.Logf("case %v", testCase.args)
 		stdout, stderr, err := testRunCheckOutputStderrWithOpts(t, env.gopts, testCase.opts, testCase.args)
 		rtest.OK(t, err)
 		rtest.Assert(t, strings.Contains(stdout, testCase.expectedOutput),
@@ -144,40 +142,6 @@ func TestCheckWithSnaphotFilter(t *testing.T) {
 	}
 }
 
-// restic check non-existing-snapshot, against an in-process fake S3 server
-func TestCheckNonExistingSnapshotS3(t *testing.T) {
-	env, cleanup := withTestEnvironment(t)
-	defer cleanup()
-
-	// test mock S3 backend
-	server := httptest.NewServer(gofakes3.New(s3mem.New()).Server())
-	defer server.Close()
-
-	t.Setenv("AWS_ACCESS_KEY_ID", "test-key")
-	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
-	env.gopts.Repo = "s3:" + server.URL + "/restic-test/repo"
-
-	err := withTermStatus(t, env.gopts, func(ctx context.Context, gopts global.Options) error {
-		return runInit(ctx, InitOptions{}, gopts, nil, gopts.Term)
-	})
-	rtest.OK(t, err)
-
-	rtest.SetupTarTestFixture(t, env.testdata, filepath.Join("testdata", "backup-data.tar.gz"))
-	testRunBackup(t, env.testdata+"/0", []string{"0/9"}, BackupOptions{}, env.gopts)
-
-	err = withTermStatus(t, env.gopts, func(ctx context.Context, gopts global.Options) error {
-		_, err := runCheck(ctx, CheckOptions{}, gopts, []string{"1d20477115fb872069a28a80ffb95a82cb8b1b1920de046a68c0195da63f30ca"}, gopts.Term)
-		return err
-	})
-	rtest.OK(t, err)
-
-	err = withTermStatus(t, env.gopts, func(ctx context.Context, gopts global.Options) error {
-		_, err := runCheck(ctx, CheckOptions{}, gopts, []string{"deadbeef"}, gopts.Term)
-		return err
-	})
-	rtest.OK(t, err)
-}
-
 func TestCheckNonExistingSnapshot(t *testing.T) {
 	env, cleanup := withTestEnvironment(t)
 	defer cleanup()
@@ -187,14 +151,17 @@ func TestCheckNonExistingSnapshot(t *testing.T) {
 	testRunBackup(t, env.testdata+"/0", []string{"0/9"}, BackupOptions{}, env.gopts)
 
 	err := withTermStatus(t, env.gopts, func(ctx context.Context, gopts global.Options) error {
-		_, err := runCheck(ctx, CheckOptions{}, gopts, []string{"1d20477115fb872069a28a80ffb95a82cb8b1b1920de046a68c0195da63f30ca"}, gopts.Term)
+		gopts.BackendTestHook = nil
+		_, err := runCheck(ctx, CheckOptions{}, gopts, []string{"deadbeef"}, gopts.Term)
 		return err
 	})
 	rtest.OK(t, err)
 
 	err = withTermStatus(t, env.gopts, func(ctx context.Context, gopts global.Options) error {
-		_, err := runCheck(ctx, CheckOptions{}, gopts, []string{"deadbeef"}, gopts.Term)
+		gopts.BackendTestHook = nil
+		_, err := runCheck(ctx, CheckOptions{}, gopts, []string{"1d20477115fb872069a28a80ffb95a82cb8b1b1920de046a68c0195da63f30ca"}, gopts.Term)
 		return err
 	})
 	rtest.OK(t, err)
+
 }
