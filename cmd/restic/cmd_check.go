@@ -248,6 +248,36 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 	}
 	defer unlock()
 
+	if len(args) > 0 {
+		lister, err := restic.MemorizeList(ctx, repo, restic.SnapshotFile)
+		if err != nil {
+			return summary, err
+		}
+		snaphotsIDs := restic.NewIDSet()
+		err = data.ForAllSnapshots(ctx, lister, repo, nil, func(id restic.ID, _ *data.Snapshot, _ error) error {
+			snaphotsIDs.Insert(id)
+			return nil
+		})
+		if err != nil {
+			return summary, err
+		}
+
+		argsNew := make([]string, 0, len(args))
+		for _, idStr := range args {
+			idTest, err := restic.ParseID(idStr)
+			if err != nil {
+				argsNew = append(argsNew, idStr)
+				continue
+			}
+			if !snaphotsIDs.Has(idTest) {
+				printer.E("warning: snapshot %v not found in repository, ignored", idStr)
+				continue
+			}
+			argsNew = append(argsNew, idStr)
+		}
+		args = argsNew
+	}
+
 	chkr := checker.New(repo, opts.CheckUnused)
 	err = chkr.LoadSnapshots(ctx, &opts.SnapshotFilter, args)
 	if err != nil {
@@ -349,7 +379,6 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 	})
 
 	for err := range errChan {
-		errorsFound = true
 		switch e := err.(type) {
 		case *checker.TreeError:
 			printer.E("error for tree %v:\n", e.ID.Str())
@@ -357,12 +386,28 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 				summary.NumErrors++
 				printer.E("  %v\n", treeErr)
 			}
+			errorsFound = true
+
+		case *restic.NoIDByPrefixError:
+			if chkr.IsFiltered() {
+				printer.E("warning: %v, ignored", e)
+				continue
+			}
+
 		case *checker.SnapshotError:
-			printer.E("snapshot error %v: %v", e.ID, e.Message)
+			var noID *restic.NoIDByPrefixError
+			if chkr.IsFiltered() && errors.As(e.Message, &noID) {
+				printer.E("warning: %v, ignored", e)
+				continue
+			}
+
 			brokenSnapshots = append(brokenSnapshots, e.ID)
+			errorsFound = true
+
 		default:
 			summary.NumErrors++
 			printer.E("error: %v\n", err)
+			errorsFound = true
 		}
 	}
 
