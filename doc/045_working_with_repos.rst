@@ -319,7 +319,7 @@ when copying snapshots. There are a few command-line options used with ``--rechu
 First is ``--force``, which forces it to rechunk files even when the chunker parameters are same for
 the source and destination repositories.
 Second is ``--cache-size``. The rechunk-copy command uses in-memory cache for
-rechunking, whose default size is 4096 MiB. You can customize the cache size, 
+rechunking, whose default size is 1024 MiB. You can customize the cache size, 
 adapting for your system's RAM size and desired memory usage. Note that a small cache size will lead to
 frequent re-download of packs, which is especially undesirable for remote source repositories.
 Third is ``--add-tag``, which adds tags to the copied snapshots in the destination repo.
