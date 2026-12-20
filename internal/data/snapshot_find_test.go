@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/restic/restic/internal/data"
+	"github.com/restic/restic/internal/errors"
 	"github.com/restic/restic/internal/repository"
 	"github.com/restic/restic/internal/test"
 )
@@ -88,4 +89,22 @@ func TestFindAllSubpathError(t *testing.T) {
 			return err
 		}))
 	test.Assert(t, count == 2, "unexpected number of subfolder errors: %v, wanted %v", count, 2)
+}
+
+func TestFindAllLatestWithoutSnapshotIsFatal(t *testing.T) {
+	repo := repository.TestRepository(t)
+
+	err := (&data.SnapshotFilter{}).FindAll(context.TODO(), repo, repo,
+		[]string{"latest"},
+		func(id string, sn *data.Snapshot, err error) error {
+			return err
+		})
+	if err == nil {
+		t.Fatal("FindAll returned no error for latest in an empty repository")
+	}
+	// The error is shown to the user, so it must be fatal: non-fatal
+	// errors are printed with a stack trace by main.
+	if !errors.IsFatal(err) {
+		t.Errorf("FindAll error is not fatal: %v", err)
+	}
 }
