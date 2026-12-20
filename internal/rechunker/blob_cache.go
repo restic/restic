@@ -307,6 +307,12 @@ func (c *BlobCache) requestPackDownload(ctx context.Context, id restic.ID) error
 
 	var isFollower, queued bool
 	c.mu.Lock()
+	// it is not impossible that the blob wasn't ready nor queued at asyncGet check time,
+	// but ready at this moment; though it is highly unlikely.
+	if c.c.Contains(id) {
+		c.mu.Unlock()
+		return nil
+	}
 	// if the blob is already queued, it is likely that the pack is being downloaded
 	if _, queued = c.queuedBlobs[id]; !queued {
 		c.queuedBlobs[id] = make(chan struct{})
