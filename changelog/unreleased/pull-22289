@@ -1,0 +1,7 @@
+Bugfix: Update the container image for security fixes
+
+The restic container now installs current Alpine packages at build time.
+The release image also uses an updated Go compiler and network library to
+address security advisories.
+
+https://github.com/restic/restic/pull/22289
