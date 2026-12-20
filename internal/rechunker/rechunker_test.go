@@ -96,7 +96,7 @@ func TestRechunker(t *testing.T) {
 
 	// run rechunk copy
 	rechunker := NewRechunker(Config{
-		CacheSize: 4 * (1 << 30),
+		CacheSize: 1 << 30,
 		Pol:       dstChunkerParam,
 	})
 
