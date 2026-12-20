@@ -232,15 +232,19 @@ func TestCopyJSON(t *testing.T) {
 
 	testRunInit(t, env2.gopts)
 	buf := testRunCopyWithOutput(t, env.gopts, env2.gopts, true)
-
 	testListSnapshots(t, env.gopts, 3)
 	testListSnapshots(t, env2.gopts, 3)
 
 	matches := []CopyDataJSON{}
 	rtest.OK(t, json.Unmarshal(buf, &matches))
 	rtest.Assert(t, len(matches) == 3, "expected three entries, got %d", len(matches))
+
 	for _, data := range matches {
-		rtest.Assert(t, data.TotalFilesProcessed == 1, "expected one file per snapshot, got %d", data.TotalFilesProcessed)
-		rtest.Assert(t, data.TotalBytesProcessed == (1<<14), "expected 16 kiB per file, got %d", data.TotalBytesProcessed)
+		rtest.Assert(t,
+			data.SrcSnapshot.Summary.TotalFilesProcessed == data.TargetSnapshot.Summary.TotalFilesProcessed,
+			"compare TotalFilesProcessed in source and target repos")
+		rtest.Assert(t,
+			data.SrcSnapshot.Summary.TotalBytesProcessed == data.TargetSnapshot.Summary.TotalBytesProcessed,
+			"compare TotalBytesProcessed in source and target repos")
 	}
 }

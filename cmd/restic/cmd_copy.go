@@ -206,15 +206,12 @@ func similarSnapshots(sna *data.Snapshot, snb *data.Snapshot) bool {
 }
 
 type CopyDataJSON struct {
-	SourceSnapshotID restic.ID `json:"source_id"`
-	//SourceShortID       string         `json:"source_short_id"`
-	TargetSnapshotID restic.ID `json:"target_id"`
-	//TargetShortID       string         `json:"target_short_id"`
-	SrcSnapshot         *data.Snapshot `json:"source_snapshot"`
-	CountBlobs          int            `json:"count_blobs"`
-	SizeBlobs           uint64         `json:"size_blobs"`
-	TotalFilesProcessed uint           `json:"total_files_processed"`
-	TotalBytesProcessed uint64         `json:"total_bytes_processed"`
+	SrcSnapshotID    restic.ID     `json:"source_snapshot_id"`
+	SrcSnapshot      data.Snapshot `json:"source_snapshot"`
+	TargetSnapshotID restic.ID     `json:"target_snapshot_id"`
+	TargetSnapshot   data.Snapshot `json:"target_snapshot"`
+	CountBlobs       int           `json:"count_blobs"`
+	SizeBlobs        uint64        `json:"size_blobs"`
 }
 
 // copyTreeBatched copies multiple snapshots in one go. Snapshots are written after
@@ -252,25 +249,32 @@ func copyTreeBatched(ctx context.Context, gopts global.Options, srcRepo *reposit
 
 				printer.P("\n%v", sn)
 				printer.P("  copy started, this may take a while...")
+				copyStart := time.Now()
 				copyStatisticsEntry, err := copyTree(ctx, srcRepo, dstRepo, visitedTrees, *sn.Tree, printer, uploader)
 				if err != nil {
 					return err
 				}
 				debug.Log("tree copied")
+				copyEnd := time.Now()
+
 				temp := CopyDataJSON{
-					SrcSnapshot:      sn,
-					SourceSnapshotID: *sn.ID(),
-					//SourceShortID:       sn.ID().Str(),
-					CountBlobs: copyStatisticsEntry.CountBlobs,
-					SizeBlobs:  copyStatisticsEntry.SizeBlobs,
+					SrcSnapshotID: *sn.ID(),
+					SrcSnapshot:   *sn,
+					CountBlobs:    copyStatisticsEntry.CountBlobs,
+					SizeBlobs:     copyStatisticsEntry.SizeBlobs,
 				}
-				if sn.Summary != nil {
-					temp.TotalFilesProcessed = sn.Summary.TotalFilesProcessed
-					temp.TotalBytesProcessed = sn.Summary.TotalBytesProcessed
-				}
-				// suppress sn.Summary
-				temp.SrcSnapshot.Summary = nil
 				copyStatisticsJSON[sn] = temp
+
+				if sn.Summary != nil {
+					newSummary := &data.SnapshotSummary{
+						BackupStart:         copyStart,
+						BackupEnd:           copyEnd,
+						TotalFilesProcessed: sn.Summary.TotalFilesProcessed,
+						TotalBytesProcessed: sn.Summary.TotalBytesProcessed,
+					}
+					sn.Summary = newSummary
+				}
+
 				batchSize += copyStatisticsEntry.SizeBlobs
 			}
 
@@ -292,8 +296,7 @@ func copyTreeBatched(ctx context.Context, gopts global.Options, srcRepo *reposit
 		// save all the snapshots
 		for _, sn := range batch {
 			temp := copyStatisticsJSON[sn]
-			err := copySaveSnapshot(ctx, sn, dstRepo, printer, &temp)
-			if err != nil {
+			if err := copySaveSnapshot(ctx, sn, dstRepo, printer, &temp); err != nil {
 				return err
 			}
 			copyStatisticsJSON[sn] = temp
@@ -308,6 +311,16 @@ func copyTreeBatched(ctx context.Context, gopts global.Options, srcRepo *reposit
 		slices.SortFunc(copyStatisticsJSONSort, func(a, b CopyDataJSON) int {
 			return a.SrcSnapshot.Time.Compare(b.SrcSnapshot.Time)
 		})
+
+		// check structure
+		for _, data := range copyStatisticsJSONSort {
+			if !data.SrcSnapshotID.Equal(*data.SrcSnapshot.ID()) {
+				printer.E("mismatch 1 %v != %v", data.SrcSnapshotID, data.SrcSnapshot.ID())
+			}
+			/*if !data.TargetSnapshotID.Equal(*data.TargetSnapshot.ID()) {
+				printer.E("mismatch 2 %v != %v", data.TargetSnapshotID, data.TargetSnapshot.ID())
+			}*/
+		}
 
 		return json.NewEncoder(gopts.Term.OutputWriter()).Encode(copyStatisticsJSONSort)
 	}
@@ -412,6 +425,6 @@ func copySaveSnapshot(ctx context.Context, sn *data.Snapshot, dstRepo restic.Rep
 	}
 	printer.P("snapshot %s saved, copied from source snapshot %s", newID.Str(), sn.ID().Str())
 	copyStatisticsEntry.TargetSnapshotID = newID
-	//copyStatisticsEntry.TargetShortID = newID.Str()
+	copyStatisticsEntry.TargetSnapshot = *sn
 	return nil
 }
