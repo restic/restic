@@ -430,6 +430,9 @@ func rechunkCopy(ctx context.Context, srcRepo, dstRepo restic.Repository, select
 	debug.Log("Running Plan()")
 	err := rechnker.Plan(ctx, srcRepo, rootTrees)
 	if err != nil {
+		if errors.Is(err, data.ErrTreeNotOrdered) {
+			return errors.Fatalf("source repository contains a damaged directory:\n%v\nrun `restic repair snapshots` on the source repository", err)
+		}
 		return err
 	}
 

@@ -90,14 +90,14 @@ func gatherFileContents(ctx context.Context, repo restic.Loader, rootTrees resti
 		visited := visitedTrees.Has(id)
 		visitedTrees.Insert(id)
 		return visited
-	}, func(_ restic.ID, err error, nodes data.TreeNodeIterator) error {
+	}, func(id restic.ID, err error, nodes data.TreeNodeIterator) error {
 		if err != nil {
 			return err
 		}
 
-		for item := range nodes {
+		for item := range data.EnforceTreeOrder(nodes) {
 			if item.Error != nil {
-				return item.Error
+				return fmt.Errorf("tree %v: %w", id.Str(), item.Error)
 			}
 			if item.Node == nil || item.Node.Type != data.NodeTypeFile {
 				continue
