@@ -63,8 +63,11 @@ func newClient(ctx context.Context, cfg Config, rt http.RoundTripper) (*b2.Clien
 	if cfg.AccountID == "" {
 		return nil, errors.Fatalf("unable to open B2 backend: Account ID ($B2_ACCOUNT_ID) is empty")
 	}
+	if err := cfg.resolveKey(); err != nil {
+		return nil, err
+	}
 	if cfg.Key.String() == "" {
-		return nil, errors.Fatalf("unable to open B2 backend: Key ($B2_ACCOUNT_KEY) is empty")
+		return nil, errors.Fatalf("unable to open B2 backend: Key ($B2_ACCOUNT_KEY or $B2_ACCOUNT_KEY_FILE) is empty")
 	}
 
 	sniffer := &sniffingRoundTripper{RoundTripper: rt}
