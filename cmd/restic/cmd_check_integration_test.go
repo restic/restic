@@ -31,7 +31,6 @@ func testRunCheckOutput(t testing.TB, gopts global.Options, checkUnused bool) (s
 			ReadData:    true,
 			CheckUnused: checkUnused,
 		}
-		gopts.BackendTestHook = nil
 		_, err := runCheck(ctx, opts, gopts, nil, gopts.Term)
 		return err
 	})
@@ -41,7 +40,6 @@ func testRunCheckOutput(t testing.TB, gopts global.Options, checkUnused bool) (s
 func testRunCheckOutputStderrWithOpts(t testing.TB, gopts global.Options, opts CheckOptions, args []string) (string, string, error) {
 	bufStdout, bufStderr, err := withCaptureStdoutStderr(t, gopts, func(ctx context.Context, gopts global.Options) error {
 		gopts.Verbosity = 2
-		gopts.BackendTestHook = nil
 		_, err := runCheck(ctx, opts, gopts, args, gopts.Term)
 		return err
 	})
@@ -151,14 +149,12 @@ func TestCheckNonExistingSnapshot(t *testing.T) {
 	testRunBackup(t, env.testdata+"/0", []string{"0/9"}, BackupOptions{}, env.gopts)
 
 	err := withTermStatus(t, env.gopts, func(ctx context.Context, gopts global.Options) error {
-		gopts.BackendTestHook = nil
 		_, err := runCheck(ctx, CheckOptions{}, gopts, []string{"deadbeef"}, gopts.Term)
 		return err
 	})
 	rtest.OK(t, err)
 
 	err = withTermStatus(t, env.gopts, func(ctx context.Context, gopts global.Options) error {
-		gopts.BackendTestHook = nil
 		_, err := runCheck(ctx, CheckOptions{}, gopts, []string{"1d20477115fb872069a28a80ffb95a82cb8b1b1920de046a68c0195da63f30ca"}, gopts.Term)
 		return err
 	})
