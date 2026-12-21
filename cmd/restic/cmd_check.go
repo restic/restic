@@ -248,37 +248,8 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 	}
 	defer unlock()
 
-	if len(args) > 0 {
-		// gather all snapshots found in repository
-		snaphotsIDs := restic.NewIDSet()
-		err := repo.List(ctx, restic.SnapshotFile, func(id restic.ID, _ int64) error {
-			snaphotsIDs.Insert(id)
-			return nil
-		})
-		if err != nil {
-			return summary, err
-		}
-
-		argsNew := make([]string, 0, len(args))
-		for _, idStr := range args {
-			idTest, err := restic.ParseID(idStr)
-			if err != nil {
-				argsNew = append(argsNew, idStr)
-				continue
-			}
-
-			// compare with repository snapshots
-			if !snaphotsIDs.Has(idTest) {
-				printer.E("warning: snapshot %v not found in repository, ignored", idStr)
-				continue
-			}
-			argsNew = append(argsNew, idStr)
-		}
-		args = argsNew
-	}
-
 	chkr := checker.New(repo, opts.CheckUnused)
-	err = chkr.LoadSnapshots(ctx, &opts.SnapshotFilter, args)
+	err = chkr.LoadSnapshots(ctx, &opts.SnapshotFilter, args, printer)
 	if err != nil {
 		return summary, err
 	}

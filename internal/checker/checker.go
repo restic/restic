@@ -52,12 +52,44 @@ func New(repo checkerRepository, trackUnused bool) *Checker {
 	return c
 }
 
-func (c *Checker) LoadSnapshots(ctx context.Context, snapshotFilter *data.SnapshotFilter, args []string) error {
+func (c *Checker) LoadSnapshots(ctx context.Context, snapshotFilter *data.SnapshotFilter, args []string, printer restic.Printer) error {
 	var err error
 	c.snapshots, err = restic.MemorizeList(ctx, c.repo, restic.SnapshotFile)
+	if err != nil {
+		return err
+	}
+
+	if len(args) > 0 {
+		// extract all snapshots into a Set
+		snaphotsIDs := restic.NewIDSet()
+		err := c.snapshots.List(ctx, restic.SnapshotFile, func(id restic.ID, _ int64) error {
+			snaphotsIDs.Insert(id)
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+
+		argsNew := make([]string, 0, len(args))
+		for _, idStr := range args {
+			idTest, err := restic.ParseID(idStr)
+			if err != nil {
+				argsNew = append(argsNew, idStr)
+				continue
+			}
+
+			// compare with repository snapshots
+			if !snaphotsIDs.Has(idTest) {
+				printer.E("warning: snapshot %v not found in repository, ignored", idStr)
+				continue
+			}
+			argsNew = append(argsNew, idStr)
+		}
+		args = argsNew
+	}
 	c.args = args
 	c.snapshotFilter = snapshotFilter
-	return err
+	return nil
 }
 
 // IsFiltered returns true if snapshot filtering is active

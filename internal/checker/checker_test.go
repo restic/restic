@@ -43,7 +43,7 @@ func checkPacks(chkr *checker.Checker) []error {
 }
 
 func checkStruct(chkr *checker.Checker) []error {
-	err := chkr.LoadSnapshots(context.TODO(), &data.SnapshotFilter{}, nil)
+	err := chkr.LoadSnapshots(context.TODO(), &data.SnapshotFilter{}, nil, restic.NewNoopPrinter())
 	if err != nil {
 		return []error{err}
 	}
