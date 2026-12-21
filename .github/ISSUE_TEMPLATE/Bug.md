@@ -7,8 +7,9 @@ about: Report a problem with restic to help us resolve it and improve
 
 Welcome! - We kindly ask that you:
 
-  1. Fill out the issue template below - not doing so needs a good reason.
-  2. Use the forum if you have a question rather than a bug or feature request.
+  1. Use the forum if you have a question rather than a bug or feature request.
+  2. Review the [AI Policy](AI_POLICY.md) if you use any form of AI support.
+  3. Fill out the issue template below - not doing so needs a good reason.
 
 The forum is at https://forum.restic.net and is a better place for questions
 about restic or general suggestions and topics, e.g. usage or documentation
@@ -47,6 +48,10 @@ This section should include at least:
 
 See https://github.com/restic/restic/blob/master/CONTRIBUTING.md#reporting-bugs
 for ways to collect debug information if necessary.
+-->
+
+<!--
+AI Usage: name AI tools used (name and purpose), if any.
 -->
 
 
