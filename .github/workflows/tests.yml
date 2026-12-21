@@ -112,14 +112,14 @@ jobs:
           $seaweedVersion = "4.47"
           mkdir $Env:USERPROFILE/bin
           Invoke-WebRequest "https://github.com/seaweedfs/seaweedfs/releases/download/$seaweedVersion/windows_amd64.zip" -OutFile seaweedfs.zip
-          unzip seaweedfs.zip
+          Expand-Archive seaweedfs.zip -DestinationPath .
           move weed.exe $Env:USERPROFILE/bin
           rm seaweedfs.zip
 
           echo "install rclone"
           Invoke-WebRequest https://downloads.rclone.org/rclone-current-windows-amd64.zip -OutFile rclone.zip
 
-          unzip rclone.zip
+          Expand-Archive rclone.zip -DestinationPath .
           copy rclone*/rclone.exe $Env:USERPROFILE/bin
 
           # add $USERPROFILE/bin to path ($GOBIN was already added to the path by setup-go@v3)
@@ -133,11 +133,11 @@ jobs:
           # install exactly these versions of tar and the libraries, other combinations might not work!
 
           Invoke-WebRequest https://github.com/restic/test-assets/raw/master/tar-1.13-1-bin.zip -OutFile tar.zip
-          unzip tar.zip
+          Expand-Archive tar.zip -DestinationPath .
           Invoke-WebRequest https://github.com/restic/test-assets/raw/master/libintl-0.11.5-2-bin.zip -OutFile libintl.zip
-          unzip libintl.zip
+          Expand-Archive libintl.zip -DestinationPath .
           Invoke-WebRequest https://github.com/restic/test-assets/raw/master/libiconv-1.8-1-bin.zip -OutFile libiconv.zip
-          unzip libiconv.zip
+          Expand-Archive libiconv.zip -DestinationPath .
 
           # add $USERPROFILE/tar/bin to path
           echo $Env:USERPROFILE\tar\bin >> $Env:GITHUB_PATH
