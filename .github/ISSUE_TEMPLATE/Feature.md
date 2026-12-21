@@ -7,8 +7,9 @@ about: Suggest a new feature or enhancement for restic
 
 Welcome! - We kindly ask that you:
 
-  1. Fill out the issue template below - not doing so needs a good reason.
-  2. Use the forum if you have a question rather than a bug or feature request.
+  1. Use the forum if you have a question rather than a bug or feature request.
+  2. Review the [AI Policy](AI_POLICY.md) if you use any form of AI support.
+  3. Fill out the issue template below - not doing so needs a good reason.
 
 The forum is at https://forum.restic.net and is a better place for questions
 about restic or general suggestions and topics, e.g. usage or documentation
@@ -16,8 +17,6 @@ questions! This issue tracker is mainly for tracking bugs and feature requests
 directly relating to the development of the software itself.
 
 Thanks for understanding, and for contributing to the project!
-
-AI tools usage **must** adhere to the guidelines in the [AI Policy](AI_POLICY.md).
 
 -->
 
