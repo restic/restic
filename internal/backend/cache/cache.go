@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/pkg/errors"
@@ -52,6 +53,11 @@ func writeVersion(dir string, version uint) (err error) {
 	if err = f.Chmod(fileMode); err == nil {
 		_, err = fmt.Fprintf(f, "%d", version)
 	}
+	if err == nil {
+		// Flush the contents before publishing the file. Otherwise, a power loss
+		// can leave an empty version file behind, which New fails to read.
+		err = syncFile(f)
+	}
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
@@ -82,6 +88,15 @@ func writeVersion(dir string, version uint) (err error) {
 		return nil
 	}
 	return errors.WithStack(err)
+}
+
+// syncFile flushes f to disk. It does nothing if the filesystem doesn't support this.
+func syncFile(f *os.File) error {
+	err := f.Sync()
+	if errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOTTY) {
+		return nil
+	}
+	return err
 }
 
 const cacheVersion = 1
