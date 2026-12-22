@@ -1,12 +1,11 @@
-
 name: Create and publish a Docker image
 
 on:
   push:
     tags:
-      - 'v*'
+      - "v*"
     branches:
-      - 'master'
+      - "master"
 
 env:
   REGISTRY: ghcr.io
@@ -80,6 +79,11 @@ jobs:
           image_name="${REGISTRY}/${IMAGE_NAME}"
           echo "image=$image_name" >> "$GITHUB_OUTPUT"
 
+  # TODO: slsa-framework/slsa-github-generator was archived on 2026-12-02.
+  # Migrate to slsa-framework/actions/.github/workflows/attest_actions.yml
+  # once a proper release tag is available (tracked in slsa-framework/actions#46).
+  # The new workflow must be referenced by tag, not commit SHA, for slsa-verifier
+  # to accept the provenance.
   provenance:
     needs: [build-and-push-image]
     permissions:
