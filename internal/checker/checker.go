@@ -23,7 +23,8 @@ type Checker struct {
 		sync.Mutex
 		M restic.AssociatedBlobSet
 	}
-	trackUnused bool
+	trackUnused     bool
+	lenOriginalArgs int
 
 	snapshots restic.Lister
 
@@ -54,6 +55,7 @@ func New(repo checkerRepository, trackUnused bool) *Checker {
 
 func (c *Checker) LoadSnapshots(ctx context.Context, snapshotFilter *data.SnapshotFilter, args []string, printer restic.Printer) error {
 	var err error
+	c.lenOriginalArgs = len(args)
 	c.snapshots, err = restic.MemorizeList(ctx, c.repo, restic.SnapshotFile)
 	if err != nil {
 		return err
@@ -80,7 +82,7 @@ func (c *Checker) LoadSnapshots(ctx context.Context, snapshotFilter *data.Snapsh
 
 			// compare with repository snapshots
 			if !snaphotsIDs.Has(idTest) {
-				printer.E("warning: snapshot %v not found in repository, ignored", idStr)
+				printer.E("warning: %v not found in repository, ignored", idStr)
 				continue
 			}
 			argsNew = append(argsNew, idStr)
@@ -94,7 +96,11 @@ func (c *Checker) LoadSnapshots(ctx context.Context, snapshotFilter *data.Snapsh
 
 // IsFiltered returns true if snapshot filtering is active
 func (c *Checker) IsFiltered() bool {
-	return len(c.args) != 0 || !c.snapshotFilter.Empty()
+	return c.lenOriginalArgs != 0 || !c.snapshotFilter.Empty()
+}
+
+func (c *Checker) DontReadData() bool {
+	return c.lenOriginalArgs != len(c.args)
 }
 
 // Error is an error that occurred while checking a repository.

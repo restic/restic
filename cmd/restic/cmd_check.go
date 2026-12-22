@@ -348,6 +348,7 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 		chkr.Structure(ctx, bar, errChan)
 	})
 
+	prefixErrors := false
 	for err := range errChan {
 		switch e := err.(type) {
 		case *checker.TreeError:
@@ -361,6 +362,7 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 		case *restic.NoIDByPrefixError:
 			if chkr.IsFiltered() {
 				printer.E("warning: %v, ignored", e)
+				prefixErrors = true
 				continue
 			}
 
@@ -368,6 +370,7 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 			var noID *restic.NoIDByPrefixError
 			if chkr.IsFiltered() && errors.As(e.Message, &noID) {
 				printer.E("warning: %v, ignored", e)
+				prefixErrors = true
 				continue
 			}
 
@@ -399,6 +402,10 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 			printer.P("unused blob %v\n", id)
 			errorsFound = true
 		}
+	}
+
+	if (opts.ReadDataSubset != "" || opts.ReadData) && (chkr.DontReadData() || prefixErrors) {
+		return summary, errors.Fatal("stop reading data because of previous errors")
 	}
 
 	readDataFilter, err := buildPacksFilter(opts, printer, chkr.IsFiltered())
