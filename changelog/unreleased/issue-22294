@@ -1,0 +1,9 @@
+Bugfix: Sync parent directory after removing files from the local backend
+
+Restic did not sync the parent directory after removing files from a local
+repository. After a sudden power loss, removed lock files, keys, snapshots,
+indexes, or pack files could reappear. The local backend now syncs the parent
+directory so removals are durable once a command exits successfully.
+
+https://github.com/restic/restic/issues/22294
+https://github.com/restic/restic/pull/22300

@@ -10,7 +10,7 @@ import (
 )
 
 // fsyncDir flushes changes to the directory dir.
-func fsyncDir(dir string) error {
+var fsyncDir = func(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
 		return err

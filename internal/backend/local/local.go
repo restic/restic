@@ -254,8 +254,13 @@ func (b *Local) Stat(_ context.Context, h backend.Handle) (backend.FileInfo, err
 // Remove removes the blob with the given name and type.
 func (b *Local) Remove(_ context.Context, h backend.Handle) error {
 	fn := b.Filename(h)
-
-	return removeFile(fn)
+	if err := removeFile(fn); err != nil {
+		return err
+	}
+	if err := fsyncDir(filepath.Dir(fn)); err != nil {
+		return errors.WithStack(err)
+	}
+	return nil
 }
 
 // List runs fn for each file in the backend which has the type t. When an

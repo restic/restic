@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"syscall"
 	"testing"
 
@@ -39,4 +40,30 @@ func TestNoSpacePermanent(t *testing.T) {
 		"error type should be backoff.PermanentError, got %T", err)
 	rtest.Assert(t, errors.Is(err, syscall.ENOSPC),
 		"could not recover original ENOSPC error")
+}
+
+func TestRemoveSyncsParentDirectory(t *testing.T) {
+	dir := rtest.TempDir(t)
+	be, err := Open(context.Background(), Config{Path: dir, Connections: 2}, t.Logf)
+	rtest.OK(t, err)
+
+	h := backend.Handle{Type: backend.ConfigFile}
+	fn := be.Filename(h)
+	rtest.OK(t, os.WriteFile(fn, []byte("test"), 0600))
+
+	oldFsyncDir := fsyncDir
+	defer func() {
+		fsyncDir = oldFsyncDir
+	}()
+
+	var synced []string
+	syncErr := errors.New("sync failed")
+	fsyncDir = func(dir string) error {
+		synced = append(synced, dir)
+		return syncErr
+	}
+
+	err = be.Remove(context.Background(), h)
+	rtest.Assert(t, errors.Is(err, syncErr), "expected sync error, got %v", err)
+	rtest.Equals(t, []string{filepath.Dir(fn)}, synced)
 }
