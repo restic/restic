@@ -51,6 +51,7 @@ jobs:
 
     name: ${{ matrix.job_name }} Go ${{ matrix.go }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
 
     env:
       GOPROXY: https://proxy.golang.org
@@ -226,6 +227,7 @@ jobs:
       GOPROXY: https://proxy.golang.org
 
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     name: Cross Compile for subset ${{ matrix.subset }}
 
@@ -247,6 +249,7 @@ jobs:
   lint:
     name: lint
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       # allow annotating code in the PR
@@ -282,6 +285,7 @@ jobs:
       contents: none
 
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Decide whether the needed jobs succeeded or failed
         uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
@@ -291,6 +295,7 @@ jobs:
   docker:
     name: docker
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

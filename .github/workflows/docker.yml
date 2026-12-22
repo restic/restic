@@ -16,6 +16,7 @@ jobs:
   build-and-push-image:
     if: github.repository == 'restic/restic'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: write
