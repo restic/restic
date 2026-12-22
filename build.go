@@ -332,10 +332,9 @@ func main() {
 	params := os.Args[1:]
 
 	env := map[string]string{
-		"GO111MODULE": "on", // make sure we build in Module mode
-		"GOOS":        runtime.GOOS,
-		"GOARCH":      runtime.GOARCH,
-		"GOARM":       "",
+		"GOOS":   runtime.GOOS,
+		"GOARCH": runtime.GOARCH,
+		"GOARM":  "",
 	}
 
 	var outputFilename string
