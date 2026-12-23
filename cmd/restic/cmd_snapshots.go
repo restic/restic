@@ -14,6 +14,7 @@ import (
 	"github.com/restic/restic/internal/restic"
 	"github.com/restic/restic/internal/ui"
 	"github.com/restic/restic/internal/ui/progress"
+	"github.com/restic/restic/internal/ui/quote"
 	"github.com/restic/restic/internal/ui/table"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -241,20 +242,20 @@ func printSnapshotsTable(stdout io.Writer, list data.Snapshots, reasons []data.K
 	if compact {
 		tab.AddColumn("ID", "{{ .ID }}")
 		tab.AddColumn("Time", "{{ .Timestamp }}")
-		tab.AddColumn("Host", "{{ .Hostname }}")
-		tab.AddColumn("Tags  ", `{{ join .Tags "\n" }}`)
+		tab.AddColumn("Host", "{{ quote .Hostname }}")
+		tab.AddColumn("Tags  ", `{{ join (quote .Tags) "\n" }}`)
 		if hasSize {
 			tab.AddColumn("Size", `{{ .Size }}`)
 		}
 	} else {
 		tab.AddColumn("ID", "{{ .ID }}")
 		tab.AddColumn("Time", "{{ .Timestamp }}")
-		tab.AddColumn("Host      ", "{{ .Hostname }}")
-		tab.AddColumn("Tags      ", `{{ join .Tags "," }}`)
+		tab.AddColumn("Host      ", "{{ quote .Hostname }}")
+		tab.AddColumn("Tags      ", `{{ join (quote .Tags) "," }}`)
 		if len(reasons) > 0 {
-			tab.AddColumn("Reasons", `{{ join .Reasons "\n" }}`)
+			tab.AddColumn("Reasons", `{{ join (quote .Reasons) "\n" }}`)
 		}
-		tab.AddColumn("Paths", `{{ join .Paths "\n" }}`)
+		tab.AddColumn("Paths", `{{ join (quote .Paths) "\n" }}`)
 		if hasSize {
 			tab.AddColumn("Size", `{{ .Size }}`)
 		}
@@ -275,9 +276,9 @@ func printSnapshotsTable(stdout io.Writer, list data.Snapshots, reasons []data.K
 		data := snapshot{
 			ID:        sn.ID().Str(),
 			Timestamp: sn.Time.Local().Format(global.TimeFormat),
-			Hostname:  ui.Quote(sn.Hostname),
-			Tags:      ui.QuoteSlice(sn.Tags),
-			Paths:     ui.QuoteSlice(sn.Paths),
+			Hostname:  sn.Hostname,
+			Tags:      sn.Tags,
+			Paths:     sn.Paths,
 		}
 
 		if len(reasons) > 0 {
@@ -344,13 +345,13 @@ func PrintSnapshotGroupHeader(stdout io.Writer, groupKeyJSON string) error {
 	header := "snapshots"
 	var infoStrings []string
 	if key.Hostname != "" {
-		infoStrings = append(infoStrings, "host ["+ui.Quote(key.Hostname)+"]")
+		infoStrings = append(infoStrings, "host ["+quote.String(key.Hostname)+"]")
 	}
 	if key.Tags != nil {
-		infoStrings = append(infoStrings, "tags ["+strings.Join(ui.QuoteSlice(key.Tags), ", ")+"]")
+		infoStrings = append(infoStrings, "tags ["+strings.Join(quote.Slice(key.Tags), ", ")+"]")
 	}
 	if key.Paths != nil {
-		infoStrings = append(infoStrings, "paths ["+strings.Join(ui.QuoteSlice(key.Paths), ", ")+"]")
+		infoStrings = append(infoStrings, "paths ["+strings.Join(quote.Slice(key.Paths), ", ")+"]")
 	}
 	if infoStrings != nil {
 		header += " for (" + strings.Join(infoStrings, ", ") + ")"

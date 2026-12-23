@@ -155,6 +155,7 @@ func docsURL(version string) string {
 }
 
 func printExitError(globalOptions global.Options, code int, message string) {
+	writer := ui.EscapeWriter(os.Stderr)
 	if globalOptions.JSON {
 		type jsonExitError struct {
 			MessageType string `json:"message_type"` // exit_error
@@ -175,9 +176,9 @@ func printExitError(globalOptions global.Options, code int, message string) {
 			debug.Log("JSON encode failed: %v\n", err)
 			return
 		}
-		_, _ = fmt.Fprintf(os.Stderr, "%s\n", ui.EscapeControls(string(b)))
+		_, _ = fmt.Fprintf(writer, "%s\n", string(b))
 	} else {
-		_, _ = fmt.Fprintf(os.Stderr, "%s\n", ui.EscapeControls(message))
+		_, _ = fmt.Fprintf(writer, "%s\n", message)
 	}
 }
 

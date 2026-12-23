@@ -51,7 +51,7 @@ func TestFindJSONEscapesControls(t *testing.T) {
 			JSON:    true,
 			newsn:   sn,
 			printer: progress.NewTerminalPrinter(true, 1, &ui.MockTerminal{}),
-			stdout:  &buf,
+			escaped: ui.EscapeWriter(&buf),
 		}
 		out.PrintPatternJSON(hostilePath, &data.Node{Name: "file"})
 		out.Finish()
@@ -77,7 +77,7 @@ func TestFindJSONEscapesControls(t *testing.T) {
 		out := &statefulOutput{
 			JSON:    true,
 			printer: progress.NewTerminalPrinter(true, 1, &ui.MockTerminal{}),
-			stdout:  &buf,
+			escaped: ui.EscapeWriter(&buf),
 		}
 		out.PrintObjectJSON("file", "abcd", hostilePath, "tree", sn)
 		out.Finish()
