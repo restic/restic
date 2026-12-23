@@ -1333,6 +1333,62 @@ func TestRestoreDryRunDelete(t *testing.T) {
 	rtest.Assert(t, err == nil, "expected file to still exist, got error %v", err)
 }
 
+func TestRestorerOverwriteKeepsFileBlockingDirectory(t *testing.T) {
+	now := time.Now()
+	tests := []struct {
+		name      string
+		overwrite OverwriteBehavior
+		dryRun    bool
+		dirTime   time.Time
+		wantError bool
+	}{
+		{name: "never", overwrite: OverwriteNever, dirTime: now.Add(-time.Hour), wantError: true},
+		{name: "never dry run", overwrite: OverwriteNever, dryRun: true, dirTime: now.Add(-time.Hour), wantError: true},
+		{name: "if-newer with older directory", overwrite: OverwriteIfNewer, dirTime: now.Add(-time.Hour), wantError: true},
+		{name: "if-newer with newer directory", overwrite: OverwriteIfNewer, dirTime: now.Add(time.Hour)},
+		{name: "always", overwrite: OverwriteAlways, dirTime: now.Add(-time.Hour)},
+		{name: "if-changed", overwrite: OverwriteIfChanged, dirTime: now.Add(-time.Hour)},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			repo := repository.TestRepository(t)
+			tempdir := filepath.Join(rtest.TempDir(t), "target")
+			rtest.OK(t, os.MkdirAll(tempdir, 0755))
+
+			// an existing file where the snapshot has a directory
+			blocking := filepath.Join(tempdir, "notes")
+			rtest.OK(t, os.WriteFile(blocking, []byte("my only copy"), 0600))
+			rtest.OK(t, os.Chtimes(blocking, now, now))
+
+			snapshot := Snapshot{
+				Nodes: map[string]Node{
+					"notes": Dir{
+						ModTime: test.dirTime,
+						Nodes: map[string]Node{
+							"a.txt": File{Data: "content: a\n", ModTime: test.dirTime},
+						},
+					},
+				},
+			}
+			sn, _ := saveSnapshot(t, repo, snapshot, noopGetGenericAttributes)
+			res := NewRestorer(repo, sn, Options{Overwrite: test.overwrite, DryRun: test.dryRun})
+			_, err := res.RestoreTo(t.Context(), tempdir)
+			if test.wantError {
+				rtest.Assert(t, err != nil, "expected restore to report an error")
+				data, readErr := os.ReadFile(blocking)
+				rtest.OK(t, readErr)
+				rtest.Equals(t, "my only copy", string(data), "existing file must not be deleted")
+			} else {
+				rtest.OK(t, err)
+				data, readErr := os.ReadFile(filepath.Join(blocking, "a.txt"))
+				rtest.OK(t, readErr)
+				rtest.Equals(t, "content: a\n", string(data), "directory must be restored")
+			}
+		})
+	}
+}
+
 func TestRestoreOverwriteDirectory(t *testing.T) {
 	saveSnapshotsAndOverwrite(t,
 		Snapshot{
