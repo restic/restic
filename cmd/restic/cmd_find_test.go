@@ -15,12 +15,29 @@ import (
 	"github.com/restic/restic/internal/ui/progress"
 )
 
+type testPackBlob struct {
+	packID     restic.ID
+	handle     restic.BlobHandle
+	ciphertext uint
+	plaintext  uint
+	compressed bool
+}
+
+var _ restic.PackBlob = (*testPackBlob)(nil)
+
+func (pb *testPackBlob) PackID() restic.ID                  { return pb.packID }
+func (pb *testPackBlob) Handle() restic.BlobHandle          { return pb.handle }
+func (pb *testPackBlob) CiphertextLength() uint             { return pb.ciphertext }
+func (pb *testPackBlob) UncompressedCiphertextLength() uint { return pb.ciphertext }
+func (pb *testPackBlob) PlaintextLength() uint              { return pb.plaintext }
+func (pb *testPackBlob) IsCompressed() bool                 { return pb.compressed }
+
 func TestPrintObjectQuotesPath(t *testing.T) {
 	term := &ui.MockTerminal{}
 	out := &statefulOutput{
 		printer: progress.NewTerminalPrinter(false, 1, term),
 	}
-	out.PrintObjectNormal("file", "abcd", "dir\nfile", "", &data.Snapshot{})
+	out.PrintObjectNormal("file", "abcd", "dir\nfile", "", &data.Snapshot{}, &testPackBlob{})
 
 	rtest.Equals(t, " ... path "+strconv.Quote("dir\nfile"), term.Output[1])
 	for _, line := range term.Output {
@@ -29,7 +46,7 @@ func TestPrintObjectQuotesPath(t *testing.T) {
 
 	term = &ui.MockTerminal{}
 	out.printer = progress.NewTerminalPrinter(false, 1, term)
-	out.PrintObjectNormal("blob", "abcd", "/ordinary/file", "tree", &data.Snapshot{})
+	out.PrintObjectNormal("blob", "abcd", "/ordinary/file", "tree", &data.Snapshot{}, &testPackBlob{})
 	rtest.Equals(t, " ... in file /ordinary/file", term.Output[1])
 }
 
@@ -79,7 +96,7 @@ func TestFindJSONEscapesControls(t *testing.T) {
 			printer: progress.NewTerminalPrinter(true, 1, &ui.MockTerminal{}),
 			stdout:  &buf,
 		}
-		out.PrintObjectJSON("file", "abcd", hostilePath, "tree", sn)
+		out.PrintObjectJSON("file", "abcd", hostilePath, "tree", sn, &testPackBlob{})
 		out.Finish()
 
 		got := buf.String()
