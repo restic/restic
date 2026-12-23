@@ -249,7 +249,7 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 	defer unlock()
 
 	chkr := checker.New(repo, opts.CheckUnused)
-	err = chkr.LoadSnapshots(ctx, &opts.SnapshotFilter, args, printer)
+	err = chkr.LoadSnapshots(ctx, &opts.SnapshotFilter, args)
 	if err != nil {
 		return summary, err
 	}
@@ -348,7 +348,6 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 		chkr.Structure(ctx, bar, errChan)
 	})
 
-	prefixErrors := false
 	for err := range errChan {
 		switch e := err.(type) {
 		case *checker.TreeError:
@@ -359,18 +358,16 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 			}
 			errorsFound = true
 
-		case *restic.NoIDByPrefixError:
-			if chkr.IsFiltered() {
-				printer.E("warning: %v, ignored", e)
-				prefixErrors = true
-				continue
-			}
+		/*case *restic.NoIDByPrefixError:
+		if chkr.IsFiltered() {
+			printer.E("warning: %v, ignored", e)
+			continue
+		}*/
 
 		case *checker.SnapshotError:
 			var noID *restic.NoIDByPrefixError
 			if chkr.IsFiltered() && errors.As(e.Message, &noID) {
 				printer.E("warning: %v, ignored", e)
-				prefixErrors = true
 				continue
 			}
 
@@ -404,26 +401,35 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 		}
 	}
 
-	if (opts.ReadDataSubset != "" || opts.ReadData) && (chkr.DontReadData() || prefixErrors) {
-		return summary, errors.Fatal("stop reading data because of previous errors")
-	}
+	if !errorsFound {
+		readDataFilter, err := chkr.BuildPacksFilter(
+			ctx,
+			args,
+			opts.ReadData,
+			opts.ReadDataSubset,
+			stringToIntSlice,
+			selectPacksByBucket,
+			selectRandomPacksByFileSize,
+			selectRandomPacksByPercentage,
+			parsePercentage,
+			&opts.SnapshotFilter,
+			printer,
+		)
+		if err != nil {
+			return summary, err
+		}
 
-	readDataFilter, err := buildPacksFilter(opts, printer, chkr.IsFiltered())
-	if err != nil {
-		return summary, err
-	}
+		if readDataFilter != nil {
+			errChan := make(chan error)
+			go chkr.ReadPacks(ctx, readDataFilter, printer, errChan)
 
-	if readDataFilter != nil {
-		errChan := make(chan error)
-
-		go chkr.ReadPacks(ctx, readDataFilter, printer, errChan)
-
-		for err := range errChan {
-			errorsFound = true
-			summary.NumErrors++
-			printer.E("%v\n", err)
-			if err, ok := err.(*repository.ErrPackData); ok {
-				salvagePacks.Insert(err.PackID)
+			for err := range errChan {
+				errorsFound = true
+				summary.NumErrors++
+				printer.E("%v\n", err)
+				if err, ok := err.(*repository.ErrPackData); ok {
+					salvagePacks.Insert(err.PackID)
+				}
 			}
 		}
 	}
@@ -439,7 +445,7 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 
 	if len(brokenSnapshots) > 0 {
 		printer.E("\nThe repository contains damaged snapshot files. These damaged files must be removed to repair the repository. This can be done using the following commands. Please read the troubleshooting guide at https://restic.readthedocs.io/en/stable/077_troubleshooting.html first.\n\n")
-		printer.E("restic repair snapshots --forget %s\n\n", strings.Join(brokenSnapshots, " "))
+		printer.E("restic repair snapshots --forget %s --no-cache\n\n", strings.Join(brokenSnapshots, " "))
 		printer.E("Damaged snapshot files can be caused by backend problems, hardware problems or bugs in restic. Please open an issue at https://github.com/restic/restic/issues/new/choose for further troubleshooting!\n")
 	}
 
@@ -455,64 +461,6 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 	}
 	printer.P("no errors were found\n")
 	return summary, nil
-}
-
-func buildPacksFilter(opts CheckOptions, printer restic.Printer,
-	filteredStatus bool) (func(packs map[restic.ID]int64) map[restic.ID]int64, error) {
-	typeData := ""
-	if filteredStatus {
-		typeData = "filtered "
-	}
-	switch {
-	case opts.ReadData:
-		return func(packs map[restic.ID]int64) map[restic.ID]int64 {
-			printer.P("read all %sdata", typeData)
-			return packs
-		}, nil
-	case opts.ReadDataSubset != "":
-		dataSubset, err := stringToIntSlice(opts.ReadDataSubset)
-		if err == nil {
-			bucket := dataSubset[0]
-			totalBuckets := dataSubset[1]
-			return func(packs map[restic.ID]int64) map[restic.ID]int64 {
-				packCount := uint64(len(packs))
-				packs = selectPacksByBucket(packs, bucket, totalBuckets)
-				printer.P("read group #%d of %d %sdata packs (out of total %d packs in %d groups", bucket, len(packs), typeData, packCount, totalBuckets)
-				return packs
-			}, nil
-		} else if strings.HasSuffix(opts.ReadDataSubset, "%") {
-			percentage, err := parsePercentage(opts.ReadDataSubset)
-			if err != nil {
-				return nil, err
-			}
-			return func(packs map[restic.ID]int64) map[restic.ID]int64 {
-				printer.P("read %.1f%% of %spackfiles", percentage, typeData)
-				return selectRandomPacksByPercentage(packs, percentage)
-			}, nil
-		}
-
-		repoSize := int64(0)
-		return func(packs map[restic.ID]int64) map[restic.ID]int64 {
-			for _, size := range packs {
-				repoSize += size
-			}
-			subsetSize, _ := ui.ParseBytes(opts.ReadDataSubset)
-			if subsetSize > repoSize {
-				subsetSize = repoSize
-			}
-			if repoSize > 0 {
-				packs = selectRandomPacksByFileSize(packs, subsetSize, repoSize)
-			}
-			percentage := float64(subsetSize) / float64(repoSize) * 100.0
-			if repoSize == 0 {
-				percentage = 100
-			}
-			printer.P("read %d bytes (%.1f%%) of %sdata packs\n", subsetSize, percentage, typeData)
-			return packs
-		}, nil
-	}
-
-	return nil, nil
 }
 
 // selectPacksByBucket selects subsets of packs by ranges of buckets.

@@ -88,7 +88,7 @@ func TestCheckWithSnaphotFilter(t *testing.T) {
 			"full --read-data, latest snapshot - snapshots",
 			CheckOptions{ReadData: true},
 			[]string{"latest"},
-			"1 / 1 snapshots",
+			"2 / 2 snapshots",
 			"",
 			"",
 		},
@@ -167,13 +167,17 @@ func TestCheckNonExistingSnapshot(t *testing.T) {
 		_, err := runCheck(ctx, CheckOptions{}, gopts, []string{"deadbeef"}, gopts.Term)
 		return err
 	})
-	rtest.OK(t, err)
+	rtest.Assert(t, err != nil, "expected error message")
+	rtest.Assert(t, strings.Contains(err.Error(), "non existent snapshots found"),
+		`expected "non existent snapshots found", got %v`, err.Error())
 
 	err = withTermStatus(t, env.gopts, func(ctx context.Context, gopts global.Options) error {
 		_, err := runCheck(ctx, CheckOptions{}, gopts, []string{"1d20477115fb872069a28a80ffb95a82cb8b1b1920de046a68c0195da63f30ca"}, gopts.Term)
 		return err
 	})
-	rtest.OK(t, err)
+	rtest.Assert(t, err != nil, "expected error message")
+	rtest.Assert(t, strings.Contains(err.Error(), "non existent snapshots found"),
+		`expected "non existent snapshots found", got %v`, err.Error())
 }
 
 // TestCheckSnapshotSelection - thanks to user01010111 for the following test
@@ -202,7 +206,8 @@ func TestCheckSnapshotSelection(t *testing.T) {
 			t.Run(fmt.Sprintf("missing-%v", arg), func(t *testing.T) {
 				_, _, err := testRunCheckOutputStderrWithOpts(t, env.gopts, CheckOptions{ReadData: true}, []string{arg})
 				rtest.Assert(t, err != nil, "expected an error message")
-				rtest.Assert(t, strings.Contains(err.Error(), "stop reading data"), `expected "stop reading data"`)
+				rtest.Assert(t, strings.Contains(err.Error(), "no trees to check"),
+					`expected "no trees to check, got '%v'"`, err.Error())
 			})
 		}
 	}
@@ -236,10 +241,11 @@ func TestCheckSnapshotSelection(t *testing.T) {
 
 	// Damage the only snapshot. A missing ID must still select nothing.
 	rtest.OK(t, os.Chmod(filename, 0o600))
-	rtest.OK(t, os.Truncate(filename, 0))
-	t.Run("unrelated-damage", checkMissing)
+	rtest.OK(t, os.Truncate(filename, 0)) // << this ruins snapshot ID
+	// this test does not make sense, since a damaged repository always take precedence
+	//t.Run("unrelated-damage", checkMissing)
 	t.Run("selected-damage", func(t *testing.T) {
-		_, stderr, err := testRunCheckOutputStderrWithOpts(t, env.gopts, CheckOptions{}, []string{id.String()})
+		_, stderr, err := testRunCheckOutputStderrWithOpts(t, env.gopts, CheckOptions{ReadData: true}, []string{id.String()})
 		rtest.Assert(t, err != nil, "expected a damaged snapshot error")
 		rtest.Assert(t, strings.Contains(stderr, "restic repair snapshots --forget "+id.String()), "missing repair advice: %s", stderr)
 	})

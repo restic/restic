@@ -3,6 +3,7 @@ package checker
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/restic/restic/internal/data"
@@ -10,6 +11,7 @@ import (
 	"github.com/restic/restic/internal/errors"
 	"github.com/restic/restic/internal/repository"
 	"github.com/restic/restic/internal/restic"
+	"github.com/restic/restic/internal/ui"
 )
 
 // Checker runs various checks on a repository. It is advisable to create an
@@ -23,8 +25,7 @@ type Checker struct {
 		sync.Mutex
 		M restic.AssociatedBlobSet
 	}
-	trackUnused     bool
-	lenOriginalArgs int
+	trackUnused bool
 
 	snapshots restic.Lister
 
@@ -53,42 +54,13 @@ func New(repo checkerRepository, trackUnused bool) *Checker {
 	return c
 }
 
-func (c *Checker) LoadSnapshots(ctx context.Context, snapshotFilter *data.SnapshotFilter, args []string, printer restic.Printer) error {
+func (c *Checker) LoadSnapshots(ctx context.Context, snapshotFilter *data.SnapshotFilter, args []string) error {
 	var err error
-	c.lenOriginalArgs = len(args)
 	c.snapshots, err = restic.MemorizeList(ctx, c.repo, restic.SnapshotFile)
 	if err != nil {
 		return err
 	}
 
-	if len(args) > 0 {
-		// extract all snapshots into a Set
-		snaphotsIDs := restic.NewIDSet()
-		err := c.snapshots.List(ctx, restic.SnapshotFile, func(id restic.ID, _ int64) error {
-			snaphotsIDs.Insert(id)
-			return nil
-		})
-		if err != nil {
-			return err
-		}
-
-		argsNew := make([]string, 0, len(args))
-		for _, idStr := range args {
-			idTest, err := restic.ParseID(idStr)
-			if err != nil {
-				argsNew = append(argsNew, idStr)
-				continue
-			}
-
-			// compare with repository snapshots
-			if !snaphotsIDs.Has(idTest) {
-				printer.E("warning: %v not found in repository, ignored", idStr)
-				continue
-			}
-			argsNew = append(argsNew, idStr)
-		}
-		args = argsNew
-	}
 	c.args = args
 	c.snapshotFilter = snapshotFilter
 	return nil
@@ -96,11 +68,7 @@ func (c *Checker) LoadSnapshots(ctx context.Context, snapshotFilter *data.Snapsh
 
 // IsFiltered returns true if snapshot filtering is active
 func (c *Checker) IsFiltered() bool {
-	return c.lenOriginalArgs != 0 || !c.snapshotFilter.Empty()
-}
-
-func (c *Checker) DontReadData() bool {
-	return c.lenOriginalArgs != len(c.args)
+	return len(c.args) != 0 || !c.snapshotFilter.Empty()
 }
 
 // Error is an error that occurred while checking a repository.
@@ -136,7 +104,7 @@ func (e *SnapshotError) Error() string {
 	return fmt.Sprintf("snapshot %v: %v", e.ID, e.Message)
 }
 
-func loadSnapshotTreeIDs(ctx context.Context, lister restic.Lister, repo restic.LoaderUnpacked) (ids restic.IDs, errs []error) {
+func (c *Checker) loadSnapshotTreeIDs(ctx context.Context, lister restic.Lister, repo restic.LoaderUnpacked) (ids restic.IDs, errs []error) {
 	err := data.ForAllSnapshots(ctx, lister, repo, nil, func(id restic.ID, sn *data.Snapshot, err error) error {
 		if err != nil {
 			errs = append(errs, &SnapshotError{ID: id.String(), Message: err})
@@ -154,51 +122,7 @@ func loadSnapshotTreeIDs(ctx context.Context, lister restic.Lister, repo restic.
 	return ids, errs
 }
 
-func (c *Checker) loadActiveTrees(ctx context.Context, snapshotFilter *data.SnapshotFilter, args []string) (trees restic.IDs, errs []error) {
-	trees = []restic.ID{}
-	errs = []error{}
-
-	if !c.IsFiltered() {
-		return loadSnapshotTreeIDs(ctx, c.snapshots, c.repo)
-	}
-
-	err := snapshotFilter.FindAll(ctx, c.snapshots, c.repo, args, func(id string, sn *data.Snapshot, err error) error {
-		if err != nil {
-			errs = append(errs, &SnapshotError{ID: id, Message: err})
-			return nil
-		} else if sn != nil {
-			trees = append(trees, *sn.Tree)
-		}
-		return nil
-	})
-
-	if err != nil {
-		errs = append(errs, err)
-		return nil, errs
-	}
-
-	// track blobs to learn which packs need to be checked
-	c.trackUnused = true
-	return trees, errs
-}
-
-// Structure checks that for all snapshots all referenced data blobs and
-// subtrees are available in the index. errChan is closed after all trees have
-// been traversed.
-func (c *Checker) Structure(ctx context.Context, p restic.Counter, errChan chan<- error) {
-	trees, errs := c.loadActiveTrees(ctx, c.snapshotFilter, c.args)
-	p.SetMax(uint64(len(trees)))
-	debug.Log("need to check %d trees from snapshots, %d errs returned", len(trees), len(errs))
-
-	defer close(errChan)
-	for _, err := range errs {
-		select {
-		case <-ctx.Done():
-			return
-		case errChan <- err:
-		}
-	}
-
+func (c *Checker) streamTrees(ctx context.Context, p restic.Counter, errChan chan<- error, trees []restic.ID) error {
 	err := data.StreamTrees(ctx, c.repo, trees, p, func(treeID restic.ID) bool {
 		// blobRefs may be accessed in parallel by checkTree
 		c.blobRefs.Lock()
@@ -232,6 +156,30 @@ func (c *Checker) Structure(ctx context.Context, p restic.Counter, errChan chan<
 		return nil
 	})
 
+	return err
+}
+
+// Structure checks that all snapshots, all referenced data blobs and
+// subtrees are available in the index. errChan is closed after all trees have
+// been traversed.
+// Structure always checks the full repository - no filter processing here
+func (c *Checker) Structure(ctx context.Context, p restic.Counter, errChan chan<- error) {
+	c.trackUnused = true
+	trees, errs := c.loadSnapshotTreeIDs(ctx, c.snapshots, c.repo)
+
+	p.SetMax(uint64(len(trees)))
+	debug.Log("need to check %d trees from snapshots, %d errs returned", len(trees), len(errs))
+
+	defer close(errChan)
+	for _, err := range errs {
+		select {
+		case <-ctx.Done():
+			return
+		case errChan <- err:
+		}
+	}
+
+	err := c.streamTrees(ctx, p, errChan, trees)
 	// StreamTrees should not return an error because no worker returns an
 	// error, so panic if that has changed somehow.
 	if err != nil {
@@ -318,6 +266,7 @@ func (c *Checker) checkTree(id restic.ID, tree data.TreeNodeIterator) (errs []er
 }
 
 // UnusedBlobs returns all blobs that have never been referenced.
+// used only in test environments
 func (c *Checker) UnusedBlobs(ctx context.Context) (blobs restic.BlobHandles, err error) {
 	if !c.trackUnused {
 		panic("only works when tracking blob references")
@@ -341,6 +290,120 @@ func (c *Checker) UnusedBlobs(ctx context.Context) (blobs restic.BlobHandles, er
 	}
 
 	return blobs, nil
+}
+
+// BuildPacksFilter is called from 'runCheck()' in preparation of reading
+// packfiles and chececking them for logical and physical errors
+// 'runCheck()' calls ReadPacks() after this function
+func (c *Checker) BuildPacksFilter(
+	ctx context.Context,
+	args []string,
+	readData bool,
+	readDataSubset string,
+	stringToIntSlice func(string) ([]uint, error),
+	selectPacksByBucket func(map[restic.ID]int64, uint, uint) map[restic.ID]int64,
+	selectRandomPacksByFileSize func(map[restic.ID]int64, int64, int64) map[restic.ID]int64,
+	selectRandomPacksByPercentage func(map[restic.ID]int64, float64) map[restic.ID]int64,
+	parsePercentage func(string) (float64, error),
+	snapshotFilter *data.SnapshotFilter,
+	printer restic.Printer,
+) (func(packs map[restic.ID]int64) map[restic.ID]int64, error) {
+	typeData := ""
+	if c.IsFiltered() {
+		typeData = "filtered "
+	}
+	readSomeData := readData || readDataSubset != ""
+
+	// build list of snapshots to be read
+	// convert args into a set
+	if len(args) > 0 {
+		treesToCheck := make([]restic.ID, 0, len(args))
+		err := snapshotFilter.FindAll(ctx, c.snapshots, c.repo, args, func(id string, sn *data.Snapshot, err error) error {
+			if err != nil {
+				printer.E("snapshot %v ignored - reason %v", id, err)
+				return nil
+			}
+			treesToCheck = append(treesToCheck, *sn.Tree)
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		if len(treesToCheck) == 0 {
+			if readSomeData {
+				return nil, errors.Fatal("no trees to check, abort!")
+			}
+			return nil, errors.Fatal("non existent snapshots found")
+		}
+		// reset c.BlobRefs.M, so the used blobs can be calculated again
+		for key := range c.blobRefs.M.Keys() {
+			c.blobRefs.M.Delete(key)
+		}
+
+		// rerun data.StreamTrees() for selected trees
+		// and set c.blobRefs.M as side effect
+		errChan := make(chan error)
+		err = c.streamTrees(ctx, restic.NewNoopPrinter().NewCounter(""), errChan, treesToCheck)
+		close(errChan)
+		if err != nil {
+			// should not happen
+			panic("streamTrees 2")
+		}
+		for range errChan {
+		}
+	}
+
+	switch {
+	case readData:
+		return func(packs map[restic.ID]int64) map[restic.ID]int64 {
+			printer.P("read all %sdata", typeData)
+			return packs
+		}, nil
+	case readDataSubset != "":
+		dataSubset, err := stringToIntSlice(readDataSubset)
+		if err == nil {
+			bucket := dataSubset[0]
+			totalBuckets := dataSubset[1]
+			return func(packs map[restic.ID]int64) map[restic.ID]int64 {
+				packCount := uint64(len(packs))
+				packs = selectPacksByBucket(packs, bucket, totalBuckets)
+				printer.P("read group #%d of %d %sdata packs (out of total %d packs in %d groups", bucket, len(packs), typeData, packCount, totalBuckets)
+				return packs
+			}, nil
+		} else if strings.HasSuffix(readDataSubset, "%") {
+			percentage, err := parsePercentage(readDataSubset)
+			if err != nil {
+				return nil, err
+			}
+			return func(packs map[restic.ID]int64) map[restic.ID]int64 {
+				printer.P("read %.1f%% of %spackfiles", percentage, typeData)
+				return selectRandomPacksByPercentage(packs, percentage)
+			}, nil
+		}
+
+		repoSize := int64(0)
+		return func(packs map[restic.ID]int64) map[restic.ID]int64 {
+			for _, size := range packs {
+				repoSize += size
+			}
+			subsetSize, _ := ui.ParseBytes(readDataSubset)
+			if subsetSize > repoSize {
+				subsetSize = repoSize
+			}
+			if repoSize > 0 {
+				packs = selectRandomPacksByFileSize(packs, subsetSize, repoSize)
+			}
+			percentage := float64(subsetSize) / float64(repoSize) * 100.0
+			if repoSize == 0 {
+				percentage = 100
+			}
+			printer.P("read %d bytes (%.1f%%) of %sdata packs\n", subsetSize, percentage, typeData)
+			return packs
+		}, nil
+	}
+
+	return nil, nil
 }
 
 // ReadPacks wraps repository.ReadPacks:
