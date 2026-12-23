@@ -161,6 +161,9 @@ func runTag(ctx context.Context, opts TagOptions, gopts global.Options, term ui.
 
 	err = opts.SnapshotFilter.FindAll(ctx, repo, repo, args, func(_ string, sn *data.Snapshot, err error) error {
 		if err != nil {
+			if warnUnusedSnapshotFilter(printer, err) {
+				return nil
+			}
 			return err
 		}
 		changed, err := changeTags(ctx, repo, sn, opts.SetTags.Flatten(), opts.AddTags.Flatten(), opts.RemoveTags.Flatten(), printFunc)

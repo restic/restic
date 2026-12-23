@@ -94,6 +94,9 @@ func runSnapshots(ctx context.Context, opts SnapshotOptions, gopts global.Option
 	var snapshots data.Snapshots
 	err = opts.SnapshotFilter.FindAll(ctx, repo, repo, args, func(_ string, sn *data.Snapshot, err error) error {
 		if err != nil {
+			if warnUnusedSnapshotFilter(printer, err) {
+				return nil
+			}
 			return err
 		}
 		snapshots = append(snapshots, sn)

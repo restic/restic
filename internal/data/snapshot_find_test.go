@@ -89,3 +89,26 @@ func TestFindAllSubpathError(t *testing.T) {
 		}))
 	test.Assert(t, count == 2, "unexpected number of subfolder errors: %v, wanted %v", count, 2)
 }
+
+func TestFindAllExplicitIDWithUnusedFilter(t *testing.T) {
+	repo := repository.TestRepository(t)
+	desiredSnapshot := data.TestCreateSnapshot(t, repo, parseTimeUTC("2017-07-07 07:07:07"), 1)
+
+	count := 0
+	unusedFilter := 0
+	test.OK(t, (&data.SnapshotFilter{Hosts: []string{"foo"}}).FindAll(context.TODO(), repo, repo,
+		[]string{desiredSnapshot.ID().Str()},
+		func(id string, sn *data.Snapshot, err error) error {
+			if err == data.ErrUnusedSnapshotFilter {
+				unusedFilter++
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			count++
+			return nil
+		}))
+	test.Assert(t, count == 1, "unexpected number of snapshots: %v, wanted %v", count, 1)
+	test.Assert(t, unusedFilter == 1, "unexpected number of unused filter notifications: %v, wanted %v", unusedFilter, 1)
+}

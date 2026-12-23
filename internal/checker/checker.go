@@ -125,7 +125,11 @@ func (c *Checker) loadActiveTrees(ctx context.Context, snapshotFilter *data.Snap
 	}
 
 	err := snapshotFilter.FindAll(ctx, c.snapshots, c.repo, args, func(id string, sn *data.Snapshot, err error) error {
-		if err != nil {
+		if err == data.ErrUnusedSnapshotFilter {
+			// Explicit snapshot IDs were given, the filter was not used.
+			// This is not a snapshot error.
+			return nil
+		} else if err != nil {
 			errs = append(errs, &SnapshotError{ID: id, Message: err})
 			return nil
 		} else if sn != nil {

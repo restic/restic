@@ -126,6 +126,11 @@ type SnapshotFindCb func(string, *Snapshot, error) error
 
 var ErrInvalidSnapshotSyntax = errors.New("<snapshot>:<subfolder> syntax not allowed")
 
+// ErrUnusedSnapshotFilter is passed to the FindAll callback when explicit
+// snapshot IDs were given and the snapshot filter was therefore not used.
+// It is not a failure: callers should warn the user and continue.
+var ErrUnusedSnapshotFilter = errors.New("explicit snapshot ids are given")
+
 // FindAll yields Snapshots, either given explicitly by `snapshotIDs` or filtered from the list of all snapshots.
 func (f *SnapshotFilter) FindAll(ctx context.Context, be restic.Lister, loader restic.LoaderUnpacked, snapshotIDs []string, fn SnapshotFindCb) error {
 	if len(snapshotIDs) != 0 {
@@ -184,7 +189,7 @@ func (f *SnapshotFilter) FindAll(ctx context.Context, be restic.Lister, loader r
 
 		// Give the user some indication their filters are not used.
 		if !usedFilter && !f.Empty() {
-			return fn("filters", nil, errors.Errorf("explicit snapshot ids are given"))
+			return fn("filters", nil, ErrUnusedSnapshotFilter)
 		}
 		return ctx.Err()
 	}

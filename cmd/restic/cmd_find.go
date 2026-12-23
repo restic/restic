@@ -653,6 +653,9 @@ func runFind(ctx context.Context, opts FindOptions, gopts global.Options, args [
 	var filteredSnapshots []*data.Snapshot
 	err = opts.SnapshotFilter.FindAll(ctx, snapshotLister, repo, opts.Snapshots, func(_ string, sn *data.Snapshot, err error) error {
 		if err != nil {
+			if warnUnusedSnapshotFilter(printer, err) {
+				return nil
+			}
 			return err
 		}
 		filteredSnapshots = append(filteredSnapshots, sn)
