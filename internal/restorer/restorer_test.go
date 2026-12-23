@@ -167,7 +167,7 @@ func saveSnapshot(t testing.TB, repo restic.Repository, snapshot Snapshot, getGe
 		return nil
 	}))
 
-	sn, err := data.NewSnapshot([]string{"test"}, nil, "", time.Now())
+	sn, err := data.NewSnapshot([]string{"test"}, "", nil, "", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1493,7 +1493,7 @@ func TestRestoreDeleteUnloadableTree(t *testing.T) {
 		return nil
 	}))
 
-	sn, err := data.NewSnapshot([]string{"test"}, nil, "", time.Now())
+	sn, err := data.NewSnapshot([]string{"test"}, "", nil, "", time.Now())
 	rtest.OK(t, err)
 	sn.Tree = &treeID
 
@@ -1582,7 +1582,7 @@ func TestRestoreSkipsUnorderedNodes(t *testing.T) {
 		return nil
 	}))
 
-	sn, err := data.NewSnapshot([]string{"test"}, nil, "", time.Now())
+	sn, err := data.NewSnapshot([]string{"test"}, "", nil, "", time.Now())
 	rtest.OK(t, err)
 	sn.Tree = &rootID
 
