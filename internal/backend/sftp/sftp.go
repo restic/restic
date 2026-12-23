@@ -617,23 +617,31 @@ func (r *SFTP) Close() error {
 		return nil
 	}
 
-	err := errors.Wrap(r.c.Close(), "Close")
-	debug.Log("Close returned error %v", err)
+	// Closing the client waits for its stdout reader. Start the process
+	// timeout even if the child keeps stdout open after receiving EOF.
+	clientClosed := make(chan struct{})
+	go func() {
+		defer close(clientClosed)
+		debug.Log("Close returned error %v", r.c.Close())
+	}()
 
-	// wait for closeTimeout before killing the process
+	var waitErr error
 	select {
-	case err := <-r.result:
-		return err
+	case waitErr = <-r.result:
 	case <-time.After(closeTimeout):
+		killErr := r.cmd.Process.Kill()
+		if killErr != nil && !errors.Is(killErr, os.ErrProcessDone) {
+			return killErr
+		}
+		waitErr = <-r.result
+		if killErr == nil {
+			waitErr = nil // A forced shutdown is expected after the timeout.
+		}
 	}
 
-	if err := r.cmd.Process.Kill(); err != nil {
-		return err
-	}
-
-	//nolint:staticcheck // get the error, but ignore it
-	_ = <-r.result
-	return nil
+	// cmd.Wait closes stdout before it sends the process result.
+	<-clientClosed
+	return waitErr
 }
 
 func (r *SFTP) deleteRecursive(ctx context.Context, name string) error {

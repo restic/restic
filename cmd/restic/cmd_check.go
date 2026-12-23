@@ -16,6 +16,7 @@ import (
 	"github.com/restic/restic/internal/backend/cache"
 	"github.com/restic/restic/internal/checker"
 	"github.com/restic/restic/internal/data"
+	"github.com/restic/restic/internal/debug"
 	"github.com/restic/restic/internal/errors"
 	"github.com/restic/restic/internal/global"
 	"github.com/restic/restic/internal/repository"
@@ -246,7 +247,12 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 	if err != nil {
 		return summary, err
 	}
-	defer unlock()
+	defer func() {
+		unlock()
+		if err := repo.Close(); err != nil {
+			debug.Log("error closing repository after check: %v", err)
+		}
+	}()
 
 	chkr := checker.New(repo, opts.CheckUnused)
 	err = chkr.LoadSnapshots(ctx, &opts.SnapshotFilter, args)

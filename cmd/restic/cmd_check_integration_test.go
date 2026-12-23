@@ -5,9 +5,48 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/restic/restic/internal/backend"
 	"github.com/restic/restic/internal/global"
+	"github.com/restic/restic/internal/restic"
 	rtest "github.com/restic/restic/internal/test"
 )
+
+type checkCloseBackend struct {
+	backend.Backend
+	onClose func()
+}
+
+func (b checkCloseBackend) Close() error {
+	b.onClose()
+	return b.Backend.Close()
+}
+
+func TestCheckClosesBackendAfterUnlock(t *testing.T) {
+	env, cleanup := withTestEnvironment(t)
+	defer cleanup()
+	testRunInit(t, env.gopts)
+
+	closes := 0
+	env.gopts.BackendTestHook = func(be backend.Backend) (backend.Backend, error) {
+		return checkCloseBackend{Backend: be, onClose: func() {
+			closes++
+			err := be.List(t.Context(), backend.LockFile, func(lock backend.FileInfo) error {
+				if _, err := restic.ParseID(lock.Name); err == nil {
+					t.Errorf("lock %s was still present when the backend closed", lock.Name)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Errorf("could not list locks before closing the backend: %v", err)
+			}
+		}}, nil
+	}
+
+	testRunCheck(t, env.gopts)
+	if closes != 1 {
+		t.Fatalf("check returned after closing the backend %d times, want 1", closes)
+	}
+}
 
 func testRunCheck(t testing.TB, gopts global.Options) {
 	t.Helper()
