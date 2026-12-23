@@ -179,7 +179,11 @@ func (r *Repository) Cache() *cache.Cache {
 	return r.cache
 }
 
-// SetDryRun sets the repo backend into dry-run mode.
+// SetDryRun lets write operations succeed without changing the repository.
+//
+// Call it after UseCache. This is necessary to prevent the cache from storing
+// data that gets later on discarded by the dry-run backend. This requires
+// injecting the dry-run backend after the cache.
 func (r *Repository) SetDryRun() {
 	r.be = dryrun.New(r.be)
 }

@@ -6,12 +6,12 @@ import (
 	"slices"
 
 	"github.com/restic/restic/internal/data"
+	"github.com/restic/restic/internal/data/walker"
 	"github.com/restic/restic/internal/errors"
 	"github.com/restic/restic/internal/global"
 	"github.com/restic/restic/internal/restic"
 	"github.com/restic/restic/internal/ui"
 	"github.com/restic/restic/internal/ui/progress"
-	"github.com/restic/restic/internal/walker"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"

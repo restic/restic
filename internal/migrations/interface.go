@@ -3,6 +3,7 @@ package migrations
 import (
 	"context"
 
+	"github.com/restic/restic/internal/repository"
 	"github.com/restic/restic/internal/restic"
 )
 
@@ -14,7 +15,7 @@ type Migration interface {
 	RepoCheck() bool
 
 	// Apply runs the migration.
-	Apply(context.Context, restic.Repository) error
+	Apply(context.Context, *repository.Repository) error
 
 	// Name returns a short name.
 	Name() string

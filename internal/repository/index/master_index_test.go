@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
-	"github.com/restic/restic/internal/checker"
 	"github.com/restic/restic/internal/data"
+	"github.com/restic/restic/internal/data/checker"
 	"github.com/restic/restic/internal/repository"
 	"github.com/restic/restic/internal/repository/crypto"
 	"github.com/restic/restic/internal/repository/index"
@@ -468,6 +468,7 @@ func testIndexSave(t *testing.T, version uint) {
 			}
 			rtest.Equals(t, 0, len(blobs), "saved index is missing blobs")
 
+			repository.TestCheckRepo(t, repo)
 			checker.TestCheckRepo(t, repo)
 		})
 	}
@@ -515,6 +516,7 @@ func testIndexSavePartial(t *testing.T, version uint) {
 	// remove pack files to make check happy
 	rtest.OK(t, restic.ParallelRemove(context.TODO(), unpacked, newPacks, restic.PackFile, nil, restic.NoopCounter))
 
+	repository.TestCheckRepo(t, repo)
 	checker.TestCheckRepo(t, repo)
 }
 
