@@ -377,7 +377,7 @@ func BenchmarkArchiverSaveFileConcurrent(b *testing.B) {
 	const numFiles = 64
 
 	d := TestDir{}
-	for i := 0; i < numFiles; i++ {
+	for i := range numFiles {
 		d[fmt.Sprintf("file%d", i)] = TestFile{
 			Content: string(rtest.Random(23+i, fileSize)),
 		}
@@ -401,7 +401,7 @@ func BenchmarkArchiverSaveFileConcurrent(b *testing.B) {
 			arch.runWorkers(ctx, wg, uploader)
 
 			var futures []futureNode
-			for j := 0; j < numFiles; j++ {
+			for j := range numFiles {
 				filename := filepath.Join(tempdir, fmt.Sprintf("file%d", j))
 				file, err := arch.FS.OpenFile(filename, fs.O_NOFOLLOW, false)
 				if err != nil {
