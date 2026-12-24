@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/restic/restic/internal/global"
@@ -137,6 +138,48 @@ func TestRepairSnapshotsIntact(t *testing.T) {
 	snapshotIDs := testListSnapshots(t, env.gopts, 1)
 	rtest.Assert(t, reflect.DeepEqual(oldSnapshotIDs, snapshotIDs), "unexpected snapshot id mismatch %v vs. %v", oldSnapshotIDs, snapshotIDs)
 	testRunCheck(t, env.gopts)
+}
+
+func TestRepairSnapshotsIgnoresStaleCachedSnapshot(t *testing.T) {
+	env, cleanup := withTestEnvironment(t)
+	defer cleanup()
+
+	testRunInit(t, env.gopts)
+
+	createRandomFile(t, env, "foo/bar/file", 12345)
+	testRunBackup(t, "", []string{env.testdata}, BackupOptions{}, env.gopts)
+	snapshotIDs := testListSnapshots(t, env.gopts, 1)
+	snapshotID := snapshotIDs[0]
+
+	// the backup stores the snapshot file in the local cache
+	cached, err := filepath.Glob(filepath.Join(env.cache, "*", "snapshots", snapshotID.String()[:2], snapshotID.String()))
+	rtest.OK(t, err)
+	rtest.Assert(t, len(cached) == 1, "expected snapshot %v in cache, got %v", snapshotID, cached)
+
+	// damage the snapshot file in the repository while the cache keeps the intact copy
+	snapshotFile := filepath.Join(env.repo, "snapshots", snapshotID.String())
+	data, err := os.ReadFile(snapshotFile)
+	rtest.OK(t, err)
+	data[0] ^= 0xff
+	rtest.OK(t, os.Chmod(snapshotFile, 0o600))
+	rtest.OK(t, os.WriteFile(snapshotFile, data, 0o600))
+
+	// check reads the repository and reports the damaged snapshot
+	_, _, err = testRunCheckOutput(t, env.gopts, false)
+	rtest.Assert(t, err != nil, "check did not detect the damaged snapshot")
+
+	// the command suggested by check must repair the repository
+	stdout, err := withCaptureStdout(t, env.gopts, func(ctx context.Context, gopts global.Options) error {
+		gopts.Verbosity = 1
+		return runRepairSnapshots(ctx, gopts, RepairOptions{Forget: true}, []string{snapshotID.String()}, gopts.Term)
+	})
+	rtest.OK(t, err)
+	rtest.Assert(t, strings.Contains(stdout.String(), "removed unreadable snapshot"),
+		"repair did not remove the damaged snapshot: %v", stdout.String())
+
+	testListSnapshots(t, env.gopts, 0)
+	_, _, err = testRunCheckOutput(t, env.gopts, false)
+	rtest.OK(t, err)
 }
 
 func TestRepairSnapshotsBrokenSnapshots(t *testing.T) {
