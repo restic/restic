@@ -1,0 +1,8 @@
+Bugfix: Show why the connection to B2 failed when opening a repository times out
+
+When restic could not reach B2 within a minute, for example because a proxy
+answered with an error and then stopped responding, it often printed only
+`context deadline exceeded`. Restic now reports the last connection error it
+saw, or `connection to B2 failed` if there was none.
+
+https://github.com/restic/restic/issues/22273
