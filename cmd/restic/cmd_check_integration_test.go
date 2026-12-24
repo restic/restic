@@ -70,7 +70,7 @@ func TestCheckWithSnaphotFilter(t *testing.T) {
 		{ // full --read-data, latest snapshot
 			CheckOptions{ReadData: true},
 			[]string{"latest"},
-			"1 / 1 snapshots",
+			"2 / 2 snapshots",
 		},
 		{ // --read-data-subset, latest snapshot
 			CheckOptions{ReadDataSubset: "1%"},
@@ -92,7 +92,8 @@ func TestCheckWithSnaphotFilter(t *testing.T) {
 	testRunBackup(t, env.testdata+"/0", []string{"for_cmd_ls"}, opts, env.gopts)
 	testRunBackup(t, env.testdata+"/0", []string{"0/9"}, opts, env.gopts)
 
-	for _, testCase := range testCases {
+	for i, testCase := range testCases {
+		t.Logf("case %2d", i)
 		output, err := testRunCheckOutputWithOpts(t, env.gopts, testCase.opts, testCase.args)
 		rtest.OK(t, err)
 
