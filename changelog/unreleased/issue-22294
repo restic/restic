@@ -1,0 +1,11 @@
+Bugfix: Sync parent directory after removing files in the local backend
+
+When a file was removed from a local repository, for example when
+unlocking, forgetting a snapshot or removing a key, the removal was not
+synced to disk. A sudden power loss could therefore resurrect the
+deleted file, for example a stale lock that blocks further backups or a
+revoked key that can still unlock the repository. Restic now syncs the
+parent directory after removing a file in the local backend, matching
+the durability it already provided when saving files.
+
+https://github.com/restic/restic/issues/22294
