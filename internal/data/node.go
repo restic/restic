@@ -113,6 +113,10 @@ type Node struct {
 	Error string `json:"error,omitempty"`
 
 	Path string `json:"-"`
+
+	// EncodedName is the name as stored in the tree the node was loaded from. It is only
+	// set if encoding the name again would yield a different result. See MarshalJSON.
+	EncodedName string `json:"-"`
 }
 
 func (node Node) String() string {
@@ -163,6 +167,17 @@ func fixTime(t time.Time) time.Time {
 	}
 }
 
+// encodeName escapes a node name such that it can be stored as JSON string. Which characters
+// are escaped depends on the Unicode version supported by the Go release used to build restic.
+func encodeName(name string) string {
+	quoted := strconv.Quote(name)
+	return quoted[1 : len(quoted)-1]
+}
+
+func decodeName(encodedName string) (string, error) {
+	return strconv.Unquote(`"` + encodedName + `"`)
+}
+
 func (node Node) MarshalJSON() ([]byte, error) {
 	// make sure invalid timestamps for mtime and atime are converted to
 	// something we can actually save.
@@ -172,8 +187,14 @@ func (node Node) MarshalJSON() ([]byte, error) {
 
 	type nodeJSON Node
 	nj := nodeJSON(node)
-	name := strconv.Quote(node.Name)
-	nj.Name = name[1 : len(name)-1]
+	nj.Name = encodeName(node.Name)
+	if node.EncodedName != "" {
+		// Keep the existing encoding unless the node was renamed. Otherwise, loading and
+		// saving an unmodified tree would change its ID.
+		if name, err := decodeName(node.EncodedName); err == nil && name == node.Name {
+			nj.Name = node.EncodedName
+		}
+	}
 	if nj.LinkTargetRaw != nil {
 		panic("LinkTargetRaw must not be set manually")
 	}
@@ -194,9 +215,14 @@ func (node *Node) UnmarshalJSON(data []byte) error {
 		return errors.Wrap(err, "Unmarshal")
 	}
 
-	nj.Name, err = strconv.Unquote(`"` + nj.Name + `"`)
+	encodedName := nj.Name
+	nj.Name, err = decodeName(encodedName)
 	if err != nil {
 		return errors.Wrap(err, "Unquote")
+	}
+	nj.EncodedName = ""
+	if encodeName(nj.Name) != encodedName {
+		nj.EncodedName = encodedName
 	}
 	if nj.LinkTargetRaw != nil {
 		nj.LinkTarget = string(nj.LinkTargetRaw)
