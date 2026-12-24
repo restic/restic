@@ -1,0 +1,11 @@
+Bugfix: Do not retry uploads when the Backblaze B2 storage cap is exceeded
+
+When a Backblaze B2 account reached its storage cap, B2 rejected uploads with
+HTTP 403. Restic classified that answer as a transient error and kept retrying
+for up to 15 minutes before it gave up, which also kept commands like `forget`
+from reporting the actual problem, as they were unable to create a lock.
+
+Restic now treats B2's `storage_cap_exceeded` error as permanent and reports it
+immediately.
+
+https://github.com/restic/restic/issues/3582
