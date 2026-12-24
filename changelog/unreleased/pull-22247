@@ -1,0 +1,11 @@
+Bugfix: Write fifos as fifos in `dump` tar archives
+
+When a dumped directory contained a fifo, `restic dump --archive tar` stored
+it with the tar type for a regular file. Extracting the archive created an
+empty regular file instead of a fifo, even though `restore` recreates fifos
+from the same snapshot.
+
+Fifos are now stored with the correct tar type, so extracting the archive
+recreates them.
+
+https://github.com/restic/restic/pull/22247

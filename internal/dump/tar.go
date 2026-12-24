@@ -79,18 +79,17 @@ func (d *Dumper) dumpNodeTar(ctx context.Context, node *data.Node, w *tar.Writer
 		header.Mode |= cISVTX
 	}
 
-	if node.Type == data.NodeTypeFile {
+	switch node.Type {
+	case data.NodeTypeFile:
 		header.Typeflag = tar.TypeReg
-	}
-
-	if node.Type == data.NodeTypeSymlink {
+	case data.NodeTypeSymlink:
 		header.Typeflag = tar.TypeSymlink
 		header.Linkname = node.LinkTarget
-	}
-
-	if node.Type == data.NodeTypeDir {
+	case data.NodeTypeDir:
 		header.Typeflag = tar.TypeDir
 		header.Name += "/"
+	case data.NodeTypeFifo:
+		header.Typeflag = tar.TypeFifo
 	}
 
 	err = w.WriteHeader(header)
