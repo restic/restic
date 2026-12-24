@@ -1,0 +1,12 @@
+Bugfix: Honor HTTP transport options in `self-update`
+
+Previously, `restic self-update` always used Go's default HTTP client when
+querying GitHub and downloading release files, ignoring `--cacert`,
+`RESTIC_CACERT`, `--tls-client-cert`, `--insecure-tls`, `--http-user-agent`,
+and `--stuck-request-timeout`.
+
+Restic now builds the HTTP transport for `self-update` using the configured
+global transport options so custom root certificates and related flags apply.
+
+https://github.com/restic/restic/issues/4435
+https://github.com/restic/restic/pull/22234

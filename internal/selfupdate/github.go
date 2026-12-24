@@ -65,17 +65,21 @@ func newGitHubRequest(ctx context.Context, url, acceptHeader string) (*http.Requ
 
 // GitHubLatestRelease uses the GitHub API to get information about the latest
 // release of a repository.
-func GitHubLatestRelease(ctx context.Context, owner, repo string) (Release, error) {
+func GitHubLatestRelease(ctx context.Context, rt http.RoundTripper, owner, repo string) (Release, error) {
+	return gitHubLatestRelease(ctx, &http.Client{Transport: rt}, "https://api.github.com", owner, repo)
+}
+
+func gitHubLatestRelease(ctx context.Context, client *http.Client, baseURL, owner, repo string) (Release, error) {
 	ctx, cancel := context.WithTimeout(ctx, githubAPITimeout)
 	defer cancel()
 
-	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/latest", owner, repo)
+	url := fmt.Sprintf("%s/repos/%s/%s/releases/latest", baseURL, owner, repo)
 	req, err := newGitHubRequest(ctx, url, "application/vnd.github.v3+json")
 	if err != nil {
 		return Release{}, err
 	}
 
-	res, err := http.DefaultClient.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
 		return Release{}, err
 	}
@@ -126,13 +130,13 @@ func GitHubLatestRelease(ctx context.Context, owner, repo string) (Release, erro
 	return release, nil
 }
 
-func getGithubData(ctx context.Context, url string) ([]byte, error) {
+func getGithubData(ctx context.Context, client *http.Client, url string) ([]byte, error) {
 	req, err := newGitHubRequest(ctx, url, "application/octet-stream")
 	if err != nil {
 		return nil, err
 	}
 
-	res, err := http.DefaultClient.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +160,7 @@ func getGithubData(ctx context.Context, url string) ([]byte, error) {
 	return buf, nil
 }
 
-func getGithubDataFile(ctx context.Context, assets []Asset, suffix string, printf func(string, ...any)) (filename string, data []byte, err error) {
+func getGithubDataFile(ctx context.Context, client *http.Client, assets []Asset, suffix string, printf func(string, ...any)) (filename string, data []byte, err error) {
 	var url string
 	for _, a := range assets {
 		if strings.HasSuffix(a.Name, suffix) {
@@ -171,7 +175,7 @@ func getGithubDataFile(ctx context.Context, assets []Asset, suffix string, print
 	}
 
 	printf("download %v\n", filename)
-	data, err = getGithubData(ctx, url)
+	data, err = getGithubData(ctx, client, url)
 	if err != nil {
 		return "", nil, err
 	}

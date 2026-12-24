@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -112,14 +113,14 @@ func extractToFile(buf []byte, filename, target string, printf func(string, ...a
 // DownloadLatestStableRelease downloads the latest stable released version of
 // restic and saves it to target. It returns the version string for the newest
 // version. The function printf is used to print progress information.
-func DownloadLatestStableRelease(ctx context.Context, target, currentVersion string, printf func(string, ...any)) (version string, err error) {
+func DownloadLatestStableRelease(ctx context.Context, rt http.RoundTripper, target, currentVersion string, printf func(string, ...any)) (version string, err error) {
 	if printf == nil {
 		printf = func(string, ...any) {}
 	}
 
 	printf("find latest release of restic at GitHub\n")
 
-	rel, err := GitHubLatestRelease(ctx, "restic", "restic")
+	rel, err := GitHubLatestRelease(ctx, rt, "restic", "restic")
 	if err != nil {
 		return "", err
 	}
@@ -131,12 +132,13 @@ func DownloadLatestStableRelease(ctx context.Context, target, currentVersion str
 
 	printf("latest version is %v\n", rel.Version)
 
-	_, sha256sums, err := getGithubDataFile(ctx, rel.Assets, "SHA256SUMS", printf)
+	client := &http.Client{Transport: rt}
+	_, sha256sums, err := getGithubDataFile(ctx, client, rel.Assets, "SHA256SUMS", printf)
 	if err != nil {
 		return "", err
 	}
 
-	_, sig, err := getGithubDataFile(ctx, rel.Assets, "SHA256SUMS.asc", printf)
+	_, sig, err := getGithubDataFile(ctx, client, rel.Assets, "SHA256SUMS.asc", printf)
 	if err != nil {
 		return "", err
 	}
@@ -158,7 +160,7 @@ func DownloadLatestStableRelease(ctx context.Context, target, currentVersion str
 	}
 
 	suffix := fmt.Sprintf("%s_%s.%s", runtime.GOOS, runtime.GOARCH, ext)
-	downloadFilename, buf, err := getGithubDataFile(ctx, rel.Assets, suffix, printf)
+	downloadFilename, buf, err := getGithubDataFile(ctx, client, rel.Assets, suffix, printf)
 	if err != nil {
 		return "", err
 	}
