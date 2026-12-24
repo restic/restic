@@ -83,6 +83,14 @@ func TestTag(t *testing.T) {
 		"expected original ID to be set to the first snapshot id")
 
 	// Check special case of removing all tags.
+	testRunTag(t, TagOptions{AddTags: data.TagLists{[]string{"NL", "CH"}}}, env.gopts)
+	newest, _ = testRunSnapshots(t, env.gopts)
+	if newest == nil {
+		t.Fatal("expected a backup, got nil")
+	}
+	rtest.Assert(t, len(newest.Tags) == 2,
+		"add failed, expected two tags, got %v", newest.Tags)
+
 	testRunTag(t, TagOptions{SetTags: data.TagLists{[]string{""}}}, env.gopts)
 	testRunCheck(t, env.gopts)
 	newest, _ = testRunSnapshots(t, env.gopts)
