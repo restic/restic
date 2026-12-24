@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/restic/restic/internal/backend"
@@ -605,4 +606,57 @@ func TestSaveBlobAsyncErrorHandling(t *testing.T) {
 
 	rtest.Assert(t, errors.Is(err, context.Canceled), "expected context canceled error, got %v", err)
 	rtest.Assert(t, callbackCalled.Load(), "callback was not called")
+}
+
+type packSaveNotifyBackend struct {
+	backend.Backend
+	packSaved atomic.Bool
+}
+
+func (be *packSaveNotifyBackend) Save(ctx context.Context, h backend.Handle, rd backend.RewindReader) error {
+	if h.Type == backend.PackFile {
+		be.packSaved.Store(true)
+	}
+	return be.Backend.Save(ctx, h, rd)
+}
+
+func TestSaveBlobAsyncWaitOnFlush(t *testing.T) {
+	be := &packSaveNotifyBackend{Backend: mem.New()}
+	repo, _ := repository.TestRepositoryWithBackend(t, be, 2, repository.Options{Compression: repository.CompressionOff})
+
+	synctest.Test(t, func(t *testing.T) {
+		testData := []byte("test blob data")
+		expectedID := restic.Hash(testData)
+
+		cbEntered := make(chan struct{})
+		releaseCb := make(chan struct{})
+		var cbErr error
+
+		done := make(chan error, 1)
+		go func() {
+			done <- repo.WithBlobUploader(context.Background(), func(ctx context.Context, uploader restic.BlobSaverWithAsync) error {
+				uploader.SaveBlobAsync(ctx, restic.DataBlob, restic.NewBuffer(testData), restic.ID{}, false,
+					func(_ restic.ID, _ bool, _ int, err error) {
+						cbErr = err
+						close(cbEntered)
+						<-releaseCb
+					})
+				<-cbEntered
+				return nil
+			})
+		}()
+
+		synctest.Wait()
+		uploadedBeforeComplete := be.packSaved.Load()
+
+		close(releaseCb)
+		rtest.OK(t, <-done)
+		rtest.OK(t, cbErr)
+		rtest.Assert(t, !uploadedBeforeComplete, "pack was uploaded before SaveBlobAsync completed")
+		rtest.Assert(t, be.packSaved.Load(), "pack was not uploaded after SaveBlobAsync completed")
+
+		got, err := repo.LoadBlob(context.Background(), restic.BlobHandle{Type: restic.DataBlob, ID: expectedID}, nil)
+		rtest.OK(t, err)
+		rtest.Assert(t, bytes.Equal(testData, got), "loaded blob content mismatch")
+	})
 }

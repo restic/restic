@@ -1,0 +1,12 @@
+Bugfix: Wait for async blob saves before flushing during `backup`
+
+When a file read failed mid-file during `restic backup` and the error was
+treated as non-fatal, restic could start flushing pack files while
+asynchronous blob saves for that file were still running. This could cause a
+nil-pointer panic while saving blobs, or in rare cases a missing blob if
+another file deduplicated against an in-flight chunk.
+
+Restic now waits for all in-flight asynchronous blob saves to complete before
+flushing packs and writing the repository index.
+
+https://github.com/restic/restic/pull/22232
