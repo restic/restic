@@ -20,24 +20,26 @@ func TestReadRepo(t *testing.T) {
 	// test --repo option
 	var gopts Options
 	gopts.Repo = tempDir
-	repo, err := readRepo(gopts)
-	rtest.OK(t, err)
+	repo := gopts.Repo
 	rtest.Equals(t, tempDir, repo)
 
 	// test --repository-file option
 	foo := filepath.Join(tempDir, "foo")
-	err = os.WriteFile(foo, []byte(tempDir+"\n"), 0666)
+	err := os.WriteFile(foo, []byte(tempDir+"\n"), 0666)
 	rtest.OK(t, err)
 
 	var gopts2 Options
 	gopts2.RepositoryFile = foo
-	repo, err = readRepo(gopts2)
+	err = gopts2.ResolveRepo()
+	rtest.OK(t, err)
+
+	repo = gopts2.Repo
 	rtest.OK(t, err)
 	rtest.Equals(t, tempDir, repo)
 
 	var gopts3 Options
 	gopts3.RepositoryFile = foo + "-invalid"
-	_, err = readRepo(gopts3)
+	err = gopts3.ResolveRepo()
 	if err == nil {
 		t.Fatal("must not read repository path from invalid file path")
 	}
@@ -57,9 +59,12 @@ func TestReadRepoEmptyFile(t *testing.T) {
 			filename := filepath.Join(t.TempDir(), "repository")
 			rtest.OK(t, os.WriteFile(filename, []byte(tc.content), 0600))
 
-			repo, err := readRepo(Options{RepositoryFile: filename})
+			var opts Options
+			opts.RepositoryFile = filename
+			opts.PreRun(false)
+			err := opts.ResolveRepo()
 			rtest.Assert(t, errors.IsFatal(err), "expected fatal error for empty repository file, got %v", err)
-			rtest.Equals(t, "", repo)
+			rtest.Equals(t, "", opts.Repo)
 			rtest.Assert(t, strings.Contains(err.Error(), strconv.Quote(filename)), "error should identify repository file, got %v", err)
 		})
 	}
