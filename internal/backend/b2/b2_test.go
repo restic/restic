@@ -1,13 +1,20 @@
 package b2_test
 
 import (
+	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"testing"
 	"time"
 
+	"github.com/Backblaze/blazer/x/b2sim"
+	"github.com/restic/restic/internal/backend"
 	"github.com/restic/restic/internal/backend/b2"
+	"github.com/restic/restic/internal/backend/limiter"
+	"github.com/restic/restic/internal/backend/location"
 	"github.com/restic/restic/internal/backend/test"
+	"github.com/restic/restic/internal/options"
 
 	rtest "github.com/restic/restic/internal/test"
 )
@@ -65,4 +72,38 @@ func TestBackendB2(t *testing.T) {
 func BenchmarkBackendb2(t *testing.B) {
 	testVars(t)
 	newB2TestSuite().RunBenchmarks(t)
+}
+
+// simulatorFactory routes Create and Open through the same
+// in-memory B2 simulator.
+type simulatorFactory struct {
+	location.Factory
+	rt http.RoundTripper
+}
+
+func (f simulatorFactory) Create(ctx context.Context, cfg any, _ http.RoundTripper, lim limiter.Limiter, errorLog func(string, ...any)) (backend.Backend, error) {
+	return f.Factory.Create(ctx, cfg, f.rt, lim, errorLog)
+}
+
+func (f simulatorFactory) Open(ctx context.Context, cfg any, _ http.RoundTripper, lim limiter.Limiter, errorLog func(string, ...any)) (backend.Backend, error) {
+	return f.Factory.Open(ctx, cfg, f.rt, lim, errorLog)
+}
+
+func TestBackendB2Simulator(t *testing.T) {
+	sim := b2sim.New()
+
+	suite := &test.Suite[b2.Config]{
+		WaitForDelayedRemoval: 10 * time.Second,
+		NewConfig: func() (*b2.Config, error) {
+			cfg := b2.NewConfig()
+			cfg.AccountID = "b2sim-account"
+			cfg.Key = options.NewSecretString("b2sim-key")
+			cfg.Bucket = "b2sim-bucket"
+			cfg.Prefix = "test"
+			return &cfg, nil
+		},
+		Factory: simulatorFactory{Factory: b2.NewFactory(), rt: sim},
+	}
+
+	suite.RunTests(t)
 }
