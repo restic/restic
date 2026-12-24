@@ -108,39 +108,15 @@ func loadSnapshotTreeIDs(ctx context.Context, lister restic.Lister, repo restic.
 	return ids, errs
 }
 
-func (c *Checker) loadActiveTrees(ctx context.Context, snapshotFilter *data.SnapshotFilter, args []string) (trees restic.IDs, errs []error) {
-	trees = []restic.ID{}
-	errs = []error{}
-
-	if !c.IsFiltered() {
-		return loadSnapshotTreeIDs(ctx, c.snapshots, c.repo)
-	}
-
-	err := snapshotFilter.FindAll(ctx, c.snapshots, c.repo, args, func(id string, sn *data.Snapshot, err error) error {
-		if err != nil {
-			errs = append(errs, &SnapshotError{ID: id, Message: err})
-			return nil
-		} else if sn != nil {
-			trees = append(trees, *sn.Tree)
-		}
-		return nil
-	})
-
-	if err != nil {
-		errs = append(errs, err)
-		return nil, errs
-	}
-
-	// track blobs to learn which packs need to be checked
-	c.trackUnused = true
-	return trees, errs
-}
-
 // Structure checks that for all snapshots all referenced data blobs and
 // subtrees are available in the index. errChan is closed after all trees have
 // been traversed.
+// Structure always try to read all snapshots
 func (c *Checker) Structure(ctx context.Context, p restic.Counter, errChan chan<- error) {
-	trees, errs := c.loadActiveTrees(ctx, c.snapshotFilter, c.args)
+	if len(c.args) == 0 {
+		c.trackUnused = true
+	}
+	trees, errs := loadSnapshotTreeIDs(ctx, c.snapshots, c.repo)
 	p.SetMax(uint64(len(trees)))
 	debug.Log("need to check %d trees from snapshots, %d errs returned", len(trees), len(errs))
 
@@ -295,6 +271,43 @@ func (c *Checker) UnusedBlobs(ctx context.Context) (blobs restic.BlobHandles, er
 	}
 
 	return blobs, nil
+}
+
+// SelectPackfiles create the set of used blobs if snapshot filtering is active
+func (c *Checker) SelectPackfiles(ctx context.Context, snapshotFilter *data.SnapshotFilter, args []string, printer restic.Printer) error {
+	if len(args) == 0 {
+		return nil
+	}
+
+	trees := make([]restic.ID, 0, len(args))
+	err := snapshotFilter.FindAll(ctx, c.snapshots, c.repo, args, func(id string, sn *data.Snapshot, err error) error {
+		if err != nil {
+			printer.E("suppressing error for snapshot %v - error was %v", id, err)
+			return nil
+		} else if sn != nil {
+			trees = append(trees, *sn.Tree)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if len(args) != len(trees) {
+		return errors.Fatal("selecting packfiles is aborted, caused by previous errors")
+	}
+
+	// reset c.BlobRefs from previous call
+	c.trackUnused = true
+	for k := range c.blobRefs.M.Keys() {
+		c.blobRefs.M.Delete(k)
+	}
+
+	bar := restic.NoopCounter
+	defer bar.Done()
+	err = data.FindUsedBlobs(ctx, c.repo, trees, c.blobRefs.M, bar)
+	bar.Done()
+
+	return err
 }
 
 // ReadPacksFilter returns filter unchanged when snapshot filtering is not
