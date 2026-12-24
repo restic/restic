@@ -1,0 +1,9 @@
+Bugfix: Honor `--overwrite` when a file blocks a restored directory
+
+`restic restore --overwrite never` (or `--overwrite if-newer` with an
+older snapshot directory) deleted an existing file when the snapshot
+contained a directory with the same name, and reported success. Restic
+now keeps the existing file and reports an error for that directory
+instead.
+
+https://github.com/restic/restic/issues/22299

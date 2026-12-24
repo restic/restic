@@ -1333,6 +1333,110 @@ func TestRestoreDryRunDelete(t *testing.T) {
 	rtest.Assert(t, err == nil, "expected file to still exist, got error %v", err)
 }
 
+func TestRestorerOverwriteKeepsFileBlockingDirectory(t *testing.T) {
+	now := time.Now()
+	tests := []struct {
+		name      string
+		overwrite OverwriteBehavior
+		dryRun    bool
+		dirTime   time.Time
+		wantError bool
+	}{
+		{name: "never", overwrite: OverwriteNever, dirTime: now.Add(-time.Hour), wantError: true},
+		{name: "never dry run", overwrite: OverwriteNever, dryRun: true, dirTime: now.Add(-time.Hour), wantError: true},
+		{name: "if-newer with older directory", overwrite: OverwriteIfNewer, dirTime: now.Add(-time.Hour), wantError: true},
+		{name: "if-newer with newer directory", overwrite: OverwriteIfNewer, dirTime: now.Add(time.Hour)},
+		{name: "always", overwrite: OverwriteAlways, dirTime: now.Add(-time.Hour)},
+		{name: "if-changed", overwrite: OverwriteIfChanged, dirTime: now.Add(-time.Hour)},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			repo := repository.TestRepository(t)
+			tempdir := filepath.Join(rtest.TempDir(t), "target")
+			rtest.OK(t, os.MkdirAll(tempdir, 0755))
+
+			// an existing file where the snapshot has a directory
+			blocking := filepath.Join(tempdir, "notes")
+			rtest.OK(t, os.WriteFile(blocking, []byte("my only copy"), 0600))
+			rtest.OK(t, os.Chtimes(blocking, now, now))
+
+			snapshot := Snapshot{
+				Nodes: map[string]Node{
+					"notes": Dir{
+						ModTime: test.dirTime,
+						Nodes: map[string]Node{
+							"a.txt": File{Data: "content: a\n", ModTime: test.dirTime},
+						},
+					},
+				},
+			}
+			sn, _ := saveSnapshot(t, repo, snapshot, noopGetGenericAttributes)
+			res := NewRestorer(repo, sn, Options{Overwrite: test.overwrite, DryRun: test.dryRun})
+			_, err := res.RestoreTo(t.Context(), tempdir)
+			if test.wantError {
+				rtest.Assert(t, err != nil, "expected restore to report an error")
+				data, readErr := os.ReadFile(blocking)
+				rtest.OK(t, readErr)
+				rtest.Equals(t, "my only copy", string(data), "existing file must not be deleted")
+			} else {
+				rtest.OK(t, err)
+				data, readErr := os.ReadFile(filepath.Join(blocking, "a.txt"))
+				rtest.OK(t, readErr)
+				rtest.Equals(t, "content: a\n", string(data), "directory must be restored")
+			}
+		})
+	}
+}
+
+func TestRestorerOverwriteNeverSkipsSubtreeBlockedBySymlink(t *testing.T) {
+	repo := repository.TestRepository(t)
+	base := rtest.TempDir(t)
+	tempdir := filepath.Join(base, "target")
+	outside := filepath.Join(base, "outside")
+	rtest.OK(t, os.MkdirAll(tempdir, 0755))
+	rtest.OK(t, os.MkdirAll(outside, 0755))
+
+	// a symlink to another directory where the snapshot has a directory
+	rtest.OK(t, os.Symlink(outside, filepath.Join(tempdir, "notes")))
+
+	snapshot := Snapshot{
+		Nodes: map[string]Node{
+			"notes": Dir{
+				Nodes: map[string]Node{
+					"sub": Dir{
+						Nodes: map[string]Node{
+							"b.txt": File{Data: "content: b\n"},
+						},
+					},
+				},
+			},
+			"top.txt": File{Data: "content: top\n"},
+		},
+	}
+	sn, _ := saveSnapshot(t, repo, snapshot, noopGetGenericAttributes)
+	res := NewRestorer(repo, sn, Options{Overwrite: OverwriteNever})
+	// ignore errors like the CLI does, the blocked subtree must still be skipped
+	var reported []error
+	res.Error = func(location string, err error) error {
+		reported = append(reported, err)
+		return nil
+	}
+	_, err := res.RestoreTo(t.Context(), tempdir)
+	rtest.OK(t, err)
+	rtest.Assert(t, len(reported) > 0, "expected the blocked directory to be reported")
+
+	_, err = os.Stat(filepath.Join(outside, "sub"))
+	rtest.Assert(t, errors.Is(err, os.ErrNotExist), "nothing must be written through the symlink, got %v", err)
+	fi, err := os.Lstat(filepath.Join(tempdir, "notes"))
+	rtest.OK(t, err)
+	rtest.Assert(t, fi.Mode()&os.ModeSymlink != 0, "symlink must be preserved")
+
+	data, err := os.ReadFile(filepath.Join(tempdir, "top.txt"))
+	rtest.OK(t, err)
+	rtest.Equals(t, "content: top\n", string(data), "unblocked files must still be restored")
+}
+
 func TestRestoreOverwriteDirectory(t *testing.T) {
 	saveSnapshotsAndOverwrite(t,
 		Snapshot{
