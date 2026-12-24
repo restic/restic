@@ -108,6 +108,8 @@ func applyMigrations(ctx context.Context, opts MigrateOptions, gopts global.Opti
 					checkGopts := gopts
 					// the repository is already locked
 					checkGopts.NoLock = true
+					checkGopts.Key = repo.Key()
+					checkGopts.KeyID = repo.KeyID()
 
 					_, err = runCheck(ctx, checkOptions, checkGopts, []string{}, term)
 					if err != nil {
