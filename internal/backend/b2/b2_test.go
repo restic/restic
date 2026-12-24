@@ -74,6 +74,8 @@ func BenchmarkBackendb2(t *testing.B) {
 	newB2TestSuite().RunBenchmarks(t)
 }
 
+// simulatorFactory routes Create and Open through the same
+// in-memory B2 simulator.
 type simulatorFactory struct {
 	location.Factory
 	rt http.RoundTripper
@@ -91,14 +93,13 @@ func TestBackendB2Simulator(t *testing.T) {
 	sim := b2sim.New()
 
 	suite := &test.Suite[b2.Config]{
-		MinimalData:           true,
 		WaitForDelayedRemoval: 10 * time.Second,
 		NewConfig: func() (*b2.Config, error) {
 			cfg := b2.NewConfig()
 			cfg.AccountID = "b2sim-account"
 			cfg.Key = options.NewSecretString("b2sim-key")
 			cfg.Bucket = "b2sim-bucket"
-			cfg.Prefix = fmt.Sprintf("test-%d", time.Now().UnixNano())
+			cfg.Prefix = "test"
 			return &cfg, nil
 		},
 		Factory: simulatorFactory{Factory: b2.NewFactory(), rt: sim},
