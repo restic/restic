@@ -104,6 +104,7 @@ func SaveSnapshot(ctx context.Context, repo restic.SaverUnpacked[restic.Writeabl
 // If a snapshot ID is in excludeIDs, it will be ignored.
 func ForAllSnapshots(ctx context.Context, be restic.Lister, loader restic.LoaderUnpacked, excludeIDs restic.IDSet, fn func(restic.ID, *Snapshot, error) error) error {
 	var m sync.Mutex
+	var callbackErr error
 
 	// For most snapshots decoding is nearly for free, thus just assume were only limited by IO
 	return restic.ParallelList(ctx, be, restic.SnapshotFile, loader.Connections(), func(ctx context.Context, id restic.ID, _ int64) error {
@@ -114,7 +115,12 @@ func ForAllSnapshots(ctx context.Context, be restic.Lister, loader restic.Loader
 		sn, err := LoadSnapshot(ctx, loader, id)
 		m.Lock()
 		defer m.Unlock()
-		return fn(id, sn, err)
+		// Other workers may have loaded snapshots before the callback failed.
+		// Do not invoke the callback again, even before ParallelList cancels its context.
+		if callbackErr == nil {
+			callbackErr = fn(id, sn, err)
+		}
+		return callbackErr
 	})
 }
 

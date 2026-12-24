@@ -1,0 +1,7 @@
+Bugfix: Stop processing snapshots after a rewrite error
+
+When rewriting multiple snapshots, restic could continue processing snapshots after
+an error and panic because the previous upload had already failed. Restic now stops
+calling the snapshot processing function after its first error and returns that error.
+
+https://github.com/restic/restic/issues/22302
