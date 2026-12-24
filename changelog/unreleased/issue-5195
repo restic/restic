@@ -1,0 +1,12 @@
+Enhancement: Don't print errors for lock files removed by other processes
+
+When several restic processes accessed the same repository at once, restic
+could print errors such as `Load(<lock/ef7fe36487>, 0, 0) failed: ...: no such
+file or directory` for lock files that another process had just removed. These
+errors were harmless, but cluttered the output and broke tools parsing the
+`--json` output.
+
+Restic no longer reports a lock file that disappeared between listing and
+loading it. Other errors while loading lock files are still reported.
+
+https://github.com/restic/restic/issues/5195
