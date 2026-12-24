@@ -78,14 +78,27 @@ func (opts IncludePatternOptions) CollectPatterns(warnf func(msg string, args ..
 // IncludeByPattern returns an IncludeByNameFunc which includes files that match
 // one of the patterns.
 func IncludeByPattern(patterns []string, warnf func(msg string, args ...any)) IncludeByNameFunc {
-	parsedPatterns := ParsePatterns(patterns)
+	// Paths, such as the files and folders chosen for a restore, are looked
+	// up instead of matched one by one.
+	paths, rest := splitPaths(ParsePatterns(patterns))
 	return func(item string) (matched bool, childMayMatch bool) {
-		matched, childMayMatch, err := ListWithChild(parsedPatterns, item)
+		if paths != nil {
+			strs, err := prepareStr(item)
+			if err != nil {
+				warnf("error for include pattern: %v", err)
+				return false, false
+			}
+			matched, childMayMatch = paths.list(strs)
+			if matched || len(rest) == 0 {
+				return matched, childMayMatch
+			}
+		}
+		m, c, err := ListWithChild(rest, item)
 		if err != nil {
 			warnf("error for include pattern: %v", err)
 		}
 
-		return matched, childMayMatch
+		return matched || m, childMayMatch || c
 	}
 }
 
