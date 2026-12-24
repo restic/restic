@@ -111,8 +111,8 @@ func TestMultipleIsExcludedByFile(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		excludedByFoo := fooExclude(p, nil, fs.NewLocal())
-		excludedByBar := barExclude(p, nil, fs.NewLocal())
+		excludedByFoo := fooExclude(p, nil, fs.NewLocal()) != RejectNone
+		excludedByBar := barExclude(p, nil, fs.NewLocal()) != RejectNone
 		excluded := excludedByFoo || excludedByBar
 		// the log message helps debugging in case the test fails
 		t.Logf("%q: %v || %v = %v", p, excludedByFoo, excludedByBar, excluded)
@@ -193,7 +193,7 @@ func TestIsExcludedByFileSize(t *testing.T) {
 			return err
 		}
 
-		excluded := sizeExclude(p, fs.ExtendedStat(fi), nil)
+		excluded := sizeExclude(p, fs.ExtendedStat(fi), nil) != RejectNone
 		// the log message helps debugging in case the test fails
 		t.Logf("%q: dir:%t; size:%d; excluded:%v", p, fi.IsDir(), fi.Size(), excluded)
 		m[p] = !excluded
@@ -250,6 +250,56 @@ func TestDeviceMap(t *testing.T) {
 
 			if res != test.allowed {
 				t.Fatalf("wrong result returned by IsAllowed(%v): want %v, got %v", test.item, test.allowed, res)
+			}
+		})
+	}
+}
+
+func TestCombineRejects(t *testing.T) {
+	ret := func(r RejectResult) RejectFunc {
+		return func(_ string, _ *fs.ExtendedFileInfo, _ fs.FS) RejectResult {
+			return r
+		}
+	}
+
+	tests := []struct {
+		name  string
+		funcs []RejectFunc
+		want  SelectResult
+	}{
+		{
+			name:  "empty",
+			funcs: nil,
+			want:  SelectInclude,
+		},
+		{
+			name:  "all-none",
+			funcs: []RejectFunc{ret(RejectNone), ret(RejectNone)},
+			want:  SelectInclude,
+		},
+		{
+			name:  "contents-only",
+			funcs: []RejectFunc{ret(RejectNone), ret(RejectContents), ret(RejectNone)},
+			want:  SelectExcludeContents,
+		},
+		{
+			name:  "item-overrides-contents",
+			funcs: []RejectFunc{ret(RejectContents), ret(RejectItem)},
+			want:  SelectExclude,
+		},
+		{
+			name:  "item-first-short-circuits",
+			funcs: []RejectFunc{ret(RejectItem), ret(RejectContents)},
+			want:  SelectExclude,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			sel := CombineRejects(tc.funcs)
+			got := sel("/some/path", nil, nil)
+			if got != tc.want {
+				t.Fatalf("wrong result: want %v, got %v", tc.want, got)
 			}
 		})
 	}

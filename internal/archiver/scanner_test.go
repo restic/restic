@@ -56,15 +56,15 @@ func TestScanner(t *testing.T) {
 					},
 				},
 			},
-			selFn: func(item string, fi *fs.ExtendedFileInfo, fs fs.FS) bool {
+			selFn: func(item string, fi *fs.ExtendedFileInfo, fs fs.FS) SelectResult {
 				if fi.Mode.IsDir() {
-					return true
+					return SelectInclude
 				}
 
 				if filepath.Ext(item) == ".txt" {
-					return true
+					return SelectInclude
 				}
-				return false
+				return SelectExclude
 			},
 			want: map[string]ScanStats{
 				filepath.FromSlash("work/foo.txt"):        {Files: 1, Bytes: 13},
@@ -72,6 +72,32 @@ func TestScanner(t *testing.T) {
 				filepath.FromSlash("work/subdir"):         {Files: 2, Dirs: 1, Bytes: 30},
 				filepath.FromSlash("work"):                {Files: 2, Dirs: 2, Bytes: 30},
 				filepath.FromSlash(""):                    {Files: 2, Dirs: 2, Bytes: 30},
+			},
+		},
+		{
+			name: "exclude-dir-contents",
+			src: TestDir{
+				"other": TestFile{Content: "another file"},
+				"work": TestDir{
+					"foo": TestFile{Content: "foo"},
+					"subdir": TestDir{
+						"other":   TestFile{Content: "other in subdir"},
+						"bar.txt": TestFile{Content: "bar.txt in subdir"},
+					},
+				},
+			},
+			selFn: func(item string, fi *fs.ExtendedFileInfo, fs fs.FS) SelectResult {
+				if fi.Mode.IsDir() && fs.Base(item) == "subdir" {
+					return SelectExcludeContents
+				}
+				return SelectInclude
+			},
+			want: map[string]ScanStats{
+				filepath.FromSlash("other"):       {Files: 1, Bytes: 12},
+				filepath.FromSlash("work/foo"):    {Files: 2, Bytes: 15},
+				filepath.FromSlash("work/subdir"): {Files: 2, Dirs: 1, Bytes: 15},
+				filepath.FromSlash("work"):        {Files: 2, Dirs: 2, Bytes: 15},
+				filepath.FromSlash(""):            {Files: 2, Dirs: 2, Bytes: 15},
 			},
 		},
 	}

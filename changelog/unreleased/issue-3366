@@ -1,0 +1,12 @@
+Bugfix: Avoid descending into mountpoints during `backup --one-file-system`
+
+Previously, running `restic backup --one-file-system` still listed and stated
+the first-level entries of every encountered mountpoint before excluding them,
+causing unnecessary I/O and spurious errors on large or remote filesystems
+such as NFS.
+
+Restic now records excluded mountpoints directly as empty directories without
+reading or stating their contents during both scanning and archiving.
+
+https://github.com/restic/restic/issues/3366
+https://github.com/restic/restic/pull/22233
