@@ -58,7 +58,12 @@ type SnapshotSummary struct {
 func NewSnapshot(paths []string, tags []string, hostname string, time time.Time) (*Snapshot, error) {
 	absPaths := make([]string, 0, len(paths))
 	for _, path := range paths {
-		p, err := filepath.Abs(path)
+		// An absolute path is only cleaned: on Windows, filepath.Abs would
+		// rename a folder whose name ends with a dot, or is "nul".
+		p, err := filepath.Clean(path), error(nil)
+		if !filepath.IsAbs(path) {
+			p, err = filepath.Abs(path)
+		}
 		if err == nil {
 			absPaths = append(absPaths, p)
 		} else {
