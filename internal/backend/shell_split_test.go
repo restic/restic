@@ -46,6 +46,36 @@ func TestShellSplitter(t *testing.T) {
 			`"bar/foo/x" "box baz"`,
 			[]string{"bar/foo/x", "box baz"},
 		},
+		{
+			// an escaped quote in the middle of a word is a literal
+			// character and must not split the argument
+			`foo\"bar`,
+			[]string{`foo"bar`},
+		},
+		{
+			// an escaped quote may also appear inside a quoted section
+			`"foo\"bar"`,
+			[]string{`foo"bar`},
+		},
+		{
+			// an escaped space is a literal space and keeps the argument together
+			`foo\ bar`,
+			[]string{"foo bar"},
+		},
+		{
+			// a backslash escapes a following backslash and only one remains
+			`foo\\bar`,
+			[]string{`foo\bar`},
+		},
+		{
+			// a quoted section abutting unquoted text is a single argument
+			`foo'bar baz'qux`,
+			[]string{"foobar bazqux"},
+		},
+		{
+			`pre"mid"post`,
+			[]string{"premidpost"},
+		},
 	}
 
 	for _, test := range tests {
