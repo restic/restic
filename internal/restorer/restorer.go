@@ -244,9 +244,33 @@ func (res *Restorer) traverseTreeInner(ctx context.Context, target, location str
 			}
 
 			if selectedForRestore && visitor.enterDir != nil {
-				err = res.sanitizeError(nodeLocation, visitor.enterDir(node, nodeTarget, nodeLocation))
-				if err != nil {
+				enterErr := visitor.enterDir(node, nodeTarget, nodeLocation)
+				if err = res.sanitizeError(nodeLocation, enterErr); err != nil {
 					return nil, hasRestored, err
+				}
+				if enterErr != nil {
+					// The directory could not be created, for example because
+					// a non-directory item blocks it and the overwrite
+					// behavior does not allow replacing it. Even if the
+					// error was ignored, the subtree must be skipped:
+					// restoring children below the blocking item could
+					// write outside the target, e.g. through a symlink
+					// to another directory.
+					continue
+				}
+			}
+
+			if visitor.enterDir != nil || visitor.leaveDir != nil {
+				// Passes without enterDir (or directories that are not
+				// selected themselves) still must not descend into a
+				// directory blocked by a non-directory item that may
+				// not be replaced.
+				if fi, err := fs.Lstat(nodeTarget); err == nil && !fi.IsDir() && !res.mayReplaceWithDir(node, fi) {
+					err = fmt.Errorf("cannot restore directory %q: path exists and is not a directory, and overwrite behavior %q does not allow replacing it", nodeTarget, res.opts.Overwrite.String())
+					if err = res.sanitizeError(nodeLocation, err); err != nil {
+						return nil, hasRestored, err
+					}
+					continue
 				}
 			}
 
