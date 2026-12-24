@@ -1,0 +1,8 @@
+Bugfix: Do not print a stack trace for `forget latest` without a matching snapshot
+
+Running `restic forget latest` in a repository without a matching snapshot
+printed a stack trace after the error message. Restic now only prints the
+error message, as it already did for an unknown snapshot ID.
+
+https://github.com/restic/restic/issues/22290
+https://github.com/restic/restic/pull/22291
