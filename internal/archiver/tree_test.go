@@ -90,6 +90,25 @@ func TestPathComponents(t *testing.T) {
 			rel:     true,
 			win:     true,
 		},
+		{
+			p:       `\\host\share\foo\bar`,
+			c:       []string{"host", "share", "foo", "bar"},
+			virtual: true,
+			win:     true,
+		},
+		{
+			p:       `\\host\share\foo\..\bar`,
+			c:       []string{"host", "share", "bar"},
+			virtual: true,
+			rel:     true,
+			win:     true,
+		},
+		{
+			p:       `\\host\share\`,
+			c:       []string{"host", "share"},
+			virtual: true,
+			win:     true,
+		},
 	}
 
 	for _, test := range tests {
@@ -110,6 +129,38 @@ func TestPathComponents(t *testing.T) {
 	}
 }
 
+func TestSplitUNCVolume(t *testing.T) {
+	var tests = []struct {
+		volume string
+		host   string
+		share  string
+		ok     bool
+	}{
+		{volume: `\\host\share`, host: "host", share: "share", ok: true},
+		{volume: "//host/share", host: "host", share: "share", ok: true},
+		{volume: `\\10.16.10.220\Test Folder`, host: "10.16.10.220", share: "Test Folder", ok: true},
+		{volume: `\\host\C$`, host: "host", share: "C$", ok: true},
+		{volume: ""},
+		{volume: "C:"},
+		{volume: `\\host`},
+		{volume: `\\host\`},
+		{volume: `\\\share`},
+		{volume: `\\?\C:`},
+		{volume: `\\.\C:`},
+		{volume: `\\?\UNC\host\share`},
+	}
+
+	for _, test := range tests {
+		t.Run(test.volume, func(t *testing.T) {
+			host, share, ok := splitUNCVolume(test.volume)
+			if host != test.host || share != test.share || ok != test.ok {
+				t.Errorf("splitUNCVolume(%q) = %q, %q, %v, want %q, %q, %v",
+					test.volume, host, share, ok, test.host, test.share, test.ok)
+			}
+		})
+	}
+}
+
 func TestRootDirectory(t *testing.T) {
 	var tests = []struct {
 		target string
@@ -125,7 +176,8 @@ func TestRootDirectory(t *testing.T) {
 		{target: "/home/foo", root: "/", unix: true},
 		{target: "c:/home/foo", root: "c:/", win: true},
 		{target: `c:\home\foo`, root: `c:\`, win: true},
-		{target: "//host/share/foo", root: "//host/share/", win: true},
+		{target: "//host/share/foo", root: "//host", win: true},
+		{target: `\\host\share`, root: `\\host`, win: true},
 	}
 
 	for _, test := range tests {
@@ -421,6 +473,71 @@ func TestTree(t *testing.T) {
 						"foobar": {FileInfoPath: `c:\users\foobar`, Nodes: map[string]tree{
 							"temp": {Path: `c:\users\foobar\temp`, Explicit: true},
 						}},
+					}},
+				}},
+			}},
+		},
+		{
+			win:     true,
+			targets: []string{`\\host\share\foo\bar`},
+			want: tree{Nodes: map[string]tree{
+				"host": {Root: `\\host`, Virtual: true, Nodes: map[string]tree{
+					"share": {FileInfoPath: `\\host\share`, Nodes: map[string]tree{
+						"foo": {FileInfoPath: `\\host\share\foo`, Nodes: map[string]tree{
+							"bar": {Path: `\\host\share\foo\bar`, Explicit: true},
+						}},
+					}},
+				}},
+			}},
+		},
+		{
+			win:     true,
+			targets: []string{`\\host\share\`},
+			want: tree{Nodes: map[string]tree{
+				"host": {Root: `\\host`, Virtual: true, Nodes: map[string]tree{
+					"share": {Path: `\\host\share\`, Explicit: true},
+				}},
+			}},
+		},
+		{
+			win:     true,
+			targets: []string{`\\host\s1\a`, `\\host\s2\b`},
+			want: tree{Nodes: map[string]tree{
+				"host": {Root: `\\host`, Virtual: true, Nodes: map[string]tree{
+					"s1": {FileInfoPath: `\\host\s1`, Nodes: map[string]tree{
+						"a": {Path: `\\host\s1\a`, Explicit: true},
+					}},
+					"s2": {FileInfoPath: `\\host\s2`, Nodes: map[string]tree{
+						"b": {Path: `\\host\s2\b`, Explicit: true},
+					}},
+				}},
+			}},
+		},
+		{
+			win:     true,
+			targets: []string{`\\host\s2`, `host\s2`, `\\other\s1`},
+			want: tree{Nodes: map[string]tree{
+				"host": {Root: `\\host`, Virtual: true, Nodes: map[string]tree{
+					"s2": {Path: `\\host\s2`, Explicit: true},
+				}},
+				"host-1": {Root: ".", FileInfoPath: "host", Nodes: map[string]tree{
+					"s2": {Path: `host\s2`, Explicit: true},
+				}},
+				"other": {Root: `\\other`, Virtual: true, Nodes: map[string]tree{
+					"s1": {Path: `\\other\s1`, Explicit: true},
+				}},
+			}},
+		},
+		{
+			win:     true,
+			targets: []string{`c:\foo`, `\\c\share\bar`},
+			want: tree{Nodes: map[string]tree{
+				"c": {Root: `c:\`, FileInfoPath: `c:\`, Nodes: map[string]tree{
+					"foo": {Path: `c:\foo`, Explicit: true},
+				}},
+				"c-1": {Root: `\\c`, Virtual: true, Nodes: map[string]tree{
+					"share": {FileInfoPath: `\\c\share`, Nodes: map[string]tree{
+						"bar": {Path: `\\c\share\bar`, Explicit: true},
 					}},
 				}},
 			}},

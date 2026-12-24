@@ -3,6 +3,7 @@ package archiver
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/restic/restic/internal/debug"
 	"github.com/restic/restic/internal/errors"
@@ -26,11 +27,36 @@ type tree struct {
 	FileInfoPath string // where the dir can be found that is not included itself, but its subdirs
 	Root         string // parent directory of the tree
 	Explicit     bool   // Explicit is true when Path was passed as a backup target
+	Virtual      bool   // Virtual marks a directory without a counterpart on the file system (UNC host name on Windows)
+}
+
+// splitUNCVolume splits a UNC volume name such as `\\host\share` into host and
+// share. ok is false if volume is not a UNC volume name. DOS device paths
+// (`\\?\...` and `\\.\...`) are not treated as UNC volume names.
+func splitUNCVolume(volume string) (host, share string, ok bool) {
+	isSep := func(c byte) bool { return c == '\\' || c == '/' }
+
+	if len(volume) < 5 || !isSep(volume[0]) || !isSep(volume[1]) {
+		return "", "", false
+	}
+
+	rest := volume[2:]
+	if (rest[0] == '?' || rest[0] == '.') && len(rest) > 1 && isSep(rest[1]) {
+		return "", "", false
+	}
+
+	i := strings.IndexAny(rest, `\/`)
+	if i <= 0 || i == len(rest)-1 || strings.ContainsAny(rest[i+1:], `\/`) {
+		return "", "", false
+	}
+
+	return rest[:i], rest[i+1:], true
 }
 
 // pathComponents returns all path components of p. If a virtual directory
-// (volume name on Windows) is added, virtualPrefix is set to true. See the
-// tests for examples.
+// (volume name on Windows) is added, virtualPrefix is set to true. A UNC volume
+// name `\\host\share` is returned as the two components "host" and "share". See
+// the tests for examples.
 func pathComponents(fs fs.FS, p string, includeRelative bool) (components []string, virtualPrefix bool) {
 	volume := fs.VolumeName(p)
 
@@ -60,12 +86,18 @@ func pathComponents(fs fs.FS, p string, includeRelative bool) (components []stri
 	}
 
 	if volume != "" {
-		// strip colon
-		if len(volume) == 2 && volume[1] == ':' {
-			volume = volume[:1]
-		}
+		if host, share, ok := splitUNCVolume(volume); ok {
+			// a node name must not contain a path separator, thus split the
+			// UNC volume name into separate directories for host and share
+			components = append([]string{host, share}, components...)
+		} else {
+			// strip colon
+			if len(volume) == 2 && volume[1] == ':' {
+				volume = volume[:1]
+			}
 
-		components = append([]string{volume}, components...)
+			components = append([]string{volume}, components...)
+		}
 		virtualPrefix = true
 	}
 
@@ -73,13 +105,19 @@ func pathComponents(fs fs.FS, p string, includeRelative bool) (components []stri
 }
 
 // rootDirectory returns the directory which contains the first element of target.
+// For a UNC path `\\host\share\dir` it returns `\\host`, so that all targets on
+// the same host share the virtual directory for the host name.
 func rootDirectory(fs fs.FS, target string) string {
 	if target == "" {
 		return ""
 	}
 
 	if fs.IsAbs(target) {
-		return fs.Join(fs.VolumeName(target), fs.Separator())
+		volume := fs.VolumeName(target)
+		if host, _, ok := splitUNCVolume(volume); ok {
+			return fs.Separator() + fs.Separator() + host
+		}
+		return fs.Join(volume, fs.Separator())
 	}
 
 	target = fs.Clean(target)
@@ -134,7 +172,16 @@ func (t *tree) Add(fs fs.FS, path string, explicit bool) error {
 		continue
 	}
 
-	if len(pc) > 1 {
+	if _, _, unc := splitUNCVolume(fs.VolumeName(path)); unc {
+		// UNC path: pc[0] is the host name, which cannot be accessed as a
+		// directory, and pc[1] the share whose root directory provides the
+		// metadata for the next level.
+		tree.Virtual = true
+		err := tree.add(fs, path, root, pc[1:], explicit)
+		if err != nil {
+			return err
+		}
+	} else if len(pc) > 1 {
 		subroot := fs.Join(root, origName)
 		if virtualPrefix {
 			// use the original root dir if this is a virtual directory (volume name on Windows)
@@ -225,7 +272,7 @@ func (t tree) NodeNames() []string {
 // formatTree returns a text representation of the tree t.
 func formatTree(t tree, indent string) (s string) {
 	for name, node := range t.Nodes {
-		s += fmt.Sprintf("%v/%v, root %q, path %q, meta %q, explicit %v\n", indent, name, node.Root, node.Path, node.FileInfoPath, node.Explicit)
+		s += fmt.Sprintf("%v/%v, root %q, path %q, meta %q, explicit %v, virtual %v\n", indent, name, node.Root, node.Path, node.FileInfoPath, node.Explicit, node.Virtual)
 		s += formatTree(node, indent+"    ")
 	}
 	return s
