@@ -268,6 +268,37 @@ func TestCheckMountpointOverlapSymlink(t *testing.T) {
 	}
 }
 
+func TestCheckMountpointAccess(t *testing.T) {
+	tempdir := t.TempDir()
+	rwDir := filepath.Join(tempdir, "rw")
+	roDir := filepath.Join(tempdir, "ro")
+	rtest.OK(t, os.Mkdir(rwDir, 0700))
+	rtest.OK(t, os.Mkdir(roDir, 0500))
+	t.Cleanup(func() {
+		_ = os.Chmod(roDir, 0700)
+	})
+
+	t.Run("root on read-only dir", func(t *testing.T) {
+		rtest.OK(t, checkMountpointAccess(roDir, 0))
+	})
+
+	t.Run("non-root on writable dir", func(t *testing.T) {
+		rtest.OK(t, checkMountpointAccess(rwDir, 1000))
+	})
+
+	if os.Geteuid() != 0 {
+		t.Run("non-root on read-only dir", func(t *testing.T) {
+			err := checkMountpointAccess(roDir, os.Geteuid())
+			if err == nil {
+				t.Fatal("expected error for non-root user on read-only mountpoint, got nil")
+			}
+			if !strings.Contains(err.Error(), "is not writeable or not executable") {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
 func TestMountSameTimestamps(t *testing.T) {
 	if !rtest.RunFuseTest {
 		t.Skip("Skipping fuse tests")
