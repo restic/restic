@@ -1,71 +1,114 @@
 package backend
 
 import (
+	"strings"
 	"unicode"
 
 	"github.com/restic/restic/internal/errors"
 )
 
-// shellSplitter splits a command string into separated arguments. It supports
-// single and double quoted strings.
-type shellSplitter struct {
-	quote    rune
-	lastChar rune
-}
+// SplitShellStrings returns the list of shell strings from a shell command
+// string. It supports single- and double-quoted strings. Inside single quotes
+// all characters are taken literally. Outside single quotes, backslashes are
+// preserved literally unless they immediately precede a quote character that
+// would otherwise start or end a quoted section (either quote when unquoted,
+// or '"' inside double quotes): 2n backslashes produce n backslashes and keep
+// the quote special, while 2n+1 backslashes produce n backslashes and a
+// literal quote.
+func SplitShellStrings(data string) ([]string, error) {
+	var (
+		strs        []string
+		cur         strings.Builder
+		hasToken    bool
+		quote       rune
+		backslashes int
+	)
 
-func (s *shellSplitter) isSplitChar(c rune) bool {
-	// only test for quotes if the last char was not a backslash
-	if s.lastChar != '\\' {
-
-		// quote ended
-		if s.quote != 0 && c == s.quote {
-			s.quote = 0
-			return true
+	flushBackslashes := func(n int) {
+		for range n {
+			cur.WriteByte('\\')
 		}
-
-		// quote starts
-		if s.quote == 0 && (c == '"' || c == '\'') {
-			s.quote = c
-			return true
+		if n > 0 {
+			hasToken = true
 		}
 	}
 
-	s.lastChar = c
-
-	// within quote
-	if s.quote != 0 {
-		return false
-	}
-
-	// outside quote
-	return c == '\\' || unicode.IsSpace(c)
-}
-
-// SplitShellStrings returns the list of shell strings from a shell command string.
-func SplitShellStrings(data string) (strs []string, err error) {
-	s := &shellSplitter{}
-
-	// derived from strings.SplitFunc
-	fieldStart := -1 // Set to -1 when looking for start of field.
-	for i, r := range data {
-		if s.isSplitChar(r) {
-			if fieldStart >= 0 {
-				strs = append(strs, data[fieldStart:i])
-				fieldStart = -1
+	for _, r := range data {
+		// Inside single quotes, every character except the closing quote is literal.
+		if quote == '\'' {
+			if r == '\'' {
+				quote = 0
+			} else {
+				cur.WriteRune(r)
 			}
-		} else if fieldStart == -1 {
-			fieldStart = i
+			continue
 		}
-	}
-	if fieldStart >= 0 { // Last field might end at EOF.
-		strs = append(strs, data[fieldStart:])
+
+		if r == '\\' {
+			backslashes++
+			continue
+		}
+
+		// Determine whether r is a quote character that is special in the
+		// current quoting state: '"' or '\'' when unquoted, only '"' inside
+		// double quotes.
+		isSpecialQuote := (quote == 0 && (r == '"' || r == '\'')) || (quote == '"' && r == '"')
+		if isSpecialQuote {
+			// Apply backslash run escaping only immediately before a special quote:
+			// 2n backslashes -> n literal backslashes + quote delimiter
+			// 2n+1 backslashes -> n literal backslashes + literal quote
+			flushBackslashes(backslashes / 2)
+			escaped := backslashes%2 == 1
+			backslashes = 0
+
+			if escaped {
+				cur.WriteRune(r)
+				hasToken = true
+				continue
+			}
+
+			if quote == 0 {
+				quote = r
+				hasToken = true
+			} else {
+				quote = 0
+			}
+			continue
+		}
+
+		// Any pending backslashes were not followed by a special quote, so keep
+		// all of them literally (preserving Windows paths and UNC prefixes).
+		if backslashes > 0 {
+			flushBackslashes(backslashes)
+			backslashes = 0
+		}
+
+		if quote == 0 && unicode.IsSpace(r) {
+			if hasToken {
+				strs = append(strs, cur.String())
+				cur.Reset()
+				hasToken = false
+			}
+			continue
+		}
+
+		cur.WriteRune(r)
+		hasToken = true
 	}
 
-	switch s.quote {
+	if backslashes > 0 {
+		flushBackslashes(backslashes)
+	}
+
+	switch quote {
 	case '\'':
 		return nil, errors.New("single-quoted string not terminated")
 	case '"':
 		return nil, errors.New("double-quoted string not terminated")
+	}
+
+	if hasToken {
+		strs = append(strs, cur.String())
 	}
 
 	if len(strs) == 0 {
