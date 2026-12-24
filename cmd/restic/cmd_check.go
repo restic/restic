@@ -3,12 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
-	"math/rand"
+	//"math/rand"
 	"os"
 	"strconv"
 	"strings"
 	"sync"
-	"time"
+	//"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -358,12 +358,6 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 			}
 			errorsFound = true
 
-		/*case *restic.NoIDByPrefixError:
-		if chkr.IsFiltered() {
-			printer.E("warning: %v, ignored", e)
-			continue
-		}*/
-
 		case *checker.SnapshotError:
 			var noID *restic.NoIDByPrefixError
 			if chkr.IsFiltered() && errors.As(e.Message, &noID) {
@@ -408,9 +402,6 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 			opts.ReadData,
 			opts.ReadDataSubset,
 			stringToIntSlice,
-			selectPacksByBucket,
-			selectRandomPacksByFileSize,
-			selectRandomPacksByPercentage,
 			parsePercentage,
 			&opts.SnapshotFilter,
 			printer,
@@ -461,50 +452,6 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 	}
 	printer.P("no errors were found\n")
 	return summary, nil
-}
-
-// selectPacksByBucket selects subsets of packs by ranges of buckets.
-func selectPacksByBucket(allPacks map[restic.ID]int64, bucket, totalBuckets uint) map[restic.ID]int64 {
-	packs := make(map[restic.ID]int64)
-	for pack, size := range allPacks {
-		// If we ever check more than the first byte
-		// of pack, update totalBucketsMax.
-		if (uint(pack[0]) % totalBuckets) == (bucket - 1) {
-			packs[pack] = size
-		}
-	}
-	return packs
-}
-
-// selectRandomPacksByPercentage selects the given percentage of packs which are randomly chosen.
-func selectRandomPacksByPercentage(allPacks map[restic.ID]int64, percentage float64) map[restic.ID]int64 {
-	packCount := len(allPacks)
-	packsToCheck := int(float64(packCount) * (percentage / 100.0))
-	if packCount > 0 && packsToCheck < 1 {
-		packsToCheck = 1
-	}
-	timeNs := time.Now().UnixNano()
-	r := rand.New(rand.NewSource(timeNs))
-	idx := r.Perm(packCount)
-
-	var keys []restic.ID
-	for k := range allPacks {
-		keys = append(keys, k)
-	}
-
-	packs := make(map[restic.ID]int64)
-
-	for i := 0; i < packsToCheck; i++ {
-		id := keys[idx[i]]
-		packs[id] = allPacks[id]
-	}
-	return packs
-}
-
-func selectRandomPacksByFileSize(allPacks map[restic.ID]int64, subsetSize int64, repoSize int64) map[restic.ID]int64 {
-	subsetPercentage := (float64(subsetSize) / float64(repoSize)) * 100.0
-	packs := selectRandomPacksByPercentage(allPacks, subsetPercentage)
-	return packs
 }
 
 type checkSummary struct {

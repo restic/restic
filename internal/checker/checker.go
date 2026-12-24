@@ -3,8 +3,10 @@ package checker
 import (
 	"context"
 	"fmt"
+	"math/rand"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/restic/restic/internal/data"
 	"github.com/restic/restic/internal/debug"
@@ -292,6 +294,50 @@ func (c *Checker) UnusedBlobs(ctx context.Context) (blobs restic.BlobHandles, er
 	return blobs, nil
 }
 
+// selectPacksByBucket selects subsets of packs by ranges of buckets.
+func selectPacksByBucket(allPacks map[restic.ID]int64, bucket, totalBuckets uint) map[restic.ID]int64 {
+	packs := make(map[restic.ID]int64)
+	for pack, size := range allPacks {
+		// If we ever check more than the first byte
+		// of pack, update totalBucketsMax.
+		if (uint(pack[0]) % totalBuckets) == (bucket - 1) {
+			packs[pack] = size
+		}
+	}
+	return packs
+}
+
+// selectRandomPacksByPercentage selects the given percentage of packs which are randomly chosen.
+func selectRandomPacksByPercentage(allPacks map[restic.ID]int64, percentage float64) map[restic.ID]int64 {
+	packCount := len(allPacks)
+	packsToCheck := int(float64(packCount) * (percentage / 100.0))
+	if packCount > 0 && packsToCheck < 1 {
+		packsToCheck = 1
+	}
+	timeNs := time.Now().UnixNano()
+	r := rand.New(rand.NewSource(timeNs))
+	idx := r.Perm(packCount)
+
+	var keys []restic.ID
+	for k := range allPacks {
+		keys = append(keys, k)
+	}
+
+	packs := make(map[restic.ID]int64)
+
+	for i := 0; i < packsToCheck; i++ {
+		id := keys[idx[i]]
+		packs[id] = allPacks[id]
+	}
+	return packs
+}
+
+func selectRandomPacksByFileSize(allPacks map[restic.ID]int64, subsetSize int64, repoSize int64) map[restic.ID]int64 {
+	subsetPercentage := (float64(subsetSize) / float64(repoSize)) * 100.0
+	packs := selectRandomPacksByPercentage(allPacks, subsetPercentage)
+	return packs
+}
+
 // BuildPacksFilter is called from 'runCheck()' in preparation of reading
 // packfiles and chececking them for logical and physical errors
 // 'runCheck()' calls ReadPacks() after this function
@@ -301,9 +347,6 @@ func (c *Checker) BuildPacksFilter(
 	readData bool,
 	readDataSubset string,
 	stringToIntSlice func(string) ([]uint, error),
-	selectPacksByBucket func(map[restic.ID]int64, uint, uint) map[restic.ID]int64,
-	selectRandomPacksByFileSize func(map[restic.ID]int64, int64, int64) map[restic.ID]int64,
-	selectRandomPacksByPercentage func(map[restic.ID]int64, float64) map[restic.ID]int64,
 	parsePercentage func(string) (float64, error),
 	snapshotFilter *data.SnapshotFilter,
 	printer restic.Printer,
@@ -315,7 +358,6 @@ func (c *Checker) BuildPacksFilter(
 	readSomeData := readData || readDataSubset != ""
 
 	// build list of snapshots to be read
-	// convert args into a set
 	if len(args) > 0 {
 		treesToCheck := make([]restic.ID, 0, len(args))
 		err := snapshotFilter.FindAll(ctx, c.snapshots, c.repo, args, func(id string, sn *data.Snapshot, err error) error {
@@ -336,6 +378,7 @@ func (c *Checker) BuildPacksFilter(
 			}
 			return nil, errors.Fatal("non existent snapshots found")
 		}
+
 		// reset c.BlobRefs.M, so the used blobs can be calculated again
 		for key := range c.blobRefs.M.Keys() {
 			c.blobRefs.M.Delete(key)

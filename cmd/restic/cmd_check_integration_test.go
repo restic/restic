@@ -245,7 +245,7 @@ func TestCheckSnapshotSelection(t *testing.T) {
 	// this test does not make sense, since a damaged repository always take precedence
 	//t.Run("unrelated-damage", checkMissing)
 	t.Run("selected-damage", func(t *testing.T) {
-		_, stderr, err := testRunCheckOutputStderrWithOpts(t, env.gopts, CheckOptions{ReadData: true}, []string{id.String()})
+		_, stderr, err := testRunCheckOutputStderrWithOpts(t, env.gopts, CheckOptions{}, []string{id.String()})
 		rtest.Assert(t, err != nil, "expected a damaged snapshot error")
 		rtest.Assert(t, strings.Contains(stderr, "restic repair snapshots --forget "+id.String()), "missing repair advice: %s", stderr)
 	})
