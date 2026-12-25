@@ -10,3 +10,9 @@ func toComparableFilename(path string) string {
 	// apparently NTFS internally uppercases filenames for comparison
 	return strings.ToUpper(path)
 }
+
+// comparableFilenames returns a comparison function for names in dir.
+// Windows keeps the existing case-insensitive comparison.
+func comparableFilenames(_ string, _ []string) func(string) string {
+	return toComparableFilename
+}
