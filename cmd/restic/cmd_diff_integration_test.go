@@ -192,3 +192,79 @@ func TestDiffJSON(t *testing.T) {
 		stat.ChangedFiles == 1, "unexpected statistics")
 	rtest.Assert(t, stat.SourceSnapshot == firstSnapshotID && stat.TargetSnapshot == secondSnapshotID, "unexpected snapshot ids")
 }
+
+func TestDiffTypeChange(t *testing.T) {
+	env, cleanup := withTestEnvironment(t)
+	defer cleanup()
+	testRunInit(t, env.gopts)
+
+	// "item" is a directory in the first snapshot and a file in the second one
+	item := filepath.Join(env.base, "data", "item")
+	rtest.OK(t, os.MkdirAll(filepath.Join(item, "sub"), 0755))
+	rtest.OK(t, appendRandomData(filepath.Join(item, "file1"), 1024))
+	rtest.OK(t, appendRandomData(filepath.Join(item, "sub", "file2"), 2048))
+
+	opts := BackupOptions{}
+	testRunBackup(t, env.base, []string{"data"}, opts, env.gopts)
+	snapshots, dirSnapshotID := lastSnapshot(map[string]struct{}{}, loadSnapshotMap(t, env.gopts))
+
+	rtest.OK(t, os.RemoveAll(item))
+	rtest.OK(t, appendRandomData(item, 512))
+	testRunBackup(t, env.base, []string{"data"}, opts, env.gopts)
+	_, fileSnapshotID := lastSnapshot(snapshots, loadSnapshotMap(t, env.gopts))
+
+	env.gopts.Quiet = false
+	env.gopts.JSON = true
+
+	// the replaced item itself is only reported as "T"
+	dirStat := DiffStat{Files: 2, Dirs: 1, DataBlobs: 2, TreeBlobs: 4}
+	fileStat := DiffStat{DataBlobs: 1, TreeBlobs: 2}
+
+	for _, test := range []struct {
+		name           string
+		from, to       string
+		changes        []string
+		added, removed DiffStat
+	}{
+		{
+			name:    "dir to file",
+			from:    dirSnapshotID,
+			to:      fileSnapshotID,
+			changes: []string{"T /data/item", "- /data/item/file1", "- /data/item/sub/", "- /data/item/sub/file2"},
+			added:   fileStat,
+			removed: dirStat,
+		},
+		{
+			name:    "file to dir",
+			from:    fileSnapshotID,
+			to:      dirSnapshotID,
+			changes: []string{"T /data/item/", "+ /data/item/file1", "+ /data/item/sub/", "+ /data/item/sub/file2"},
+			added:   dirStat,
+			removed: fileStat,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			out, err := testRunDiffOutput(t, env.gopts, test.from, test.to)
+			rtest.OK(t, err)
+
+			var stat DiffStatsContainer
+			var changes []string
+			for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+				var change Change
+				rtest.OK(t, json.Unmarshal([]byte(line), &change))
+				if change.MessageType == "change" {
+					changes = append(changes, change.Modifier+" "+change.Path)
+				} else {
+					rtest.OK(t, json.Unmarshal([]byte(line), &stat))
+				}
+			}
+			rtest.Equals(t, test.changes, changes)
+
+			// the exact size depends on the compression
+			stat.Added.Bytes, stat.Removed.Bytes = 0, 0
+			rtest.Equals(t, test.added, stat.Added)
+			rtest.Equals(t, test.removed, stat.Removed)
+			rtest.Equals(t, 0, stat.ChangedFiles)
+		})
+	}
+}
