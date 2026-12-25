@@ -435,8 +435,10 @@ change
 |                  | "M" = file content changed, "U" = metadata changed,          |        |
 |                  | "?" = bitrot detected                                        |        |
 +------------------+--------------------------------------------------------------+--------+
-| ``size``         | File size in bytes (only with ``--sizes``). Uses the second  | uint64 |
-|                  | snapshot unless removed. Zero for non-file entries.          |        |
+| ``size``         | File size in bytes (only with ``--sizes``). For removed      | uint64 |
+|                  | files, restic reports the size from the first snapshot.      |        |
+|                  | For all other files, it reports the size from the second     |        |
+|                  | snapshot. Non-file entries have size zero.                   |        |
 +------------------+--------------------------------------------------------------+--------+
 
 statistics
