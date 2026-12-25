@@ -390,6 +390,8 @@ func (res *Restorer) RestoreTo(ctx context.Context, dst string) (uint64, error) 
 	}
 
 	idx := data.NewHardlinkIndex[string]()
+	// hardlinked files that the first pass did not select for restoring
+	skippedLinks := make(map[string]struct{})
 	filerestorer := newFileRestorer(dst, res.repo.LoadBlobsFromPack, res.repo.LookupBlob,
 		res.repo.Connections(), res.opts.Sparse, res.opts.Delete, res.repo.StartWarmup, res.opts.Progress,
 		res.repo.ChunkerFactory().ZeroChunk())
@@ -427,10 +429,16 @@ func (res *Restorer) RestoreTo(ctx context.Context, dst string) (uint64, error) 
 					res.opts.Progress.AddFile(0)
 					return nil
 				}
-				idx.Add(node.Inode, node.DeviceID, location)
+				// removed below if the file passes the overwrite check
+				skippedLinks[location] = struct{}{}
 			}
 
 			buf, err = res.withOverwriteCheck(ctx, node, target, location, false, buf, func(updateMetadataOnly bool, matches *fileState) error {
+				if node.Links > 1 {
+					// a skipped file must not become the source of the other hardlinks
+					idx.Add(node.Inode, node.DeviceID, location)
+					delete(skippedLinks, location)
+				}
 				if updateMetadataOnly {
 					res.opts.Progress.AddSkippedFile(location, node.Size)
 				} else {
@@ -477,6 +485,11 @@ func (res *Restorer) RestoreTo(ctx context.Context, dst string) (uint64, error) 
 					return res.restoreNodeTo(node, target, location)
 				})
 				return err
+			}
+
+			if _, ok := skippedLinks[location]; ok {
+				// already reported as skipped in the first pass
+				return nil
 			}
 
 			if node.Links > 1 && idx.Has(node.Inode, node.DeviceID) && idx.Value(node.Inode, node.DeviceID) != location {

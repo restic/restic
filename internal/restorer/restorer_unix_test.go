@@ -138,6 +138,63 @@ func TestRestorePermissions(t *testing.T) {
 	}
 }
 
+func TestRestorerOverwriteSkippedHardlink(t *testing.T) {
+	snapshotTime := time.Now().Add(-time.Hour).Truncate(time.Second)
+	localTime := snapshotTime.Add(time.Minute)
+	link := File{Data: "snapshot\n", Inode: 42, Links: 3, Mode: 0o644, ModTime: snapshotTime}
+
+	repo := repository.TestRepository(t)
+	sn, _ := saveSnapshot(t, repo, Snapshot{
+		Nodes: map[string]Node{"a": link, "b": link, "c": link},
+	}, noopGetGenericAttributes)
+
+	for _, overwrite := range []OverwriteBehavior{OverwriteIfNewer, OverwriteNever} {
+		t.Run(overwrite.String(), func(t *testing.T) {
+			tempdir := rtest.TempDir(t)
+			ctx := t.Context()
+
+			// only the first hardlink exists and must be skipped
+			existing := filepath.Join(tempdir, "a")
+			rtest.OK(t, os.WriteFile(existing, []byte("local\n"), 0o600))
+			rtest.OK(t, os.Chtimes(existing, localTime, localTime))
+
+			progress := newTestProgress()
+			res := NewRestorer(repo, sn, Options{Overwrite: overwrite, Progress: progress})
+			count, err := res.RestoreTo(ctx, tempdir)
+			rtest.OK(t, err)
+
+			// the other hardlinks are restored from the snapshot and linked to each other
+			buf, err := os.ReadFile(filepath.Join(tempdir, "b"))
+			rtest.OK(t, err)
+			rtest.Equals(t, "snapshot\n", string(buf))
+			fiB, err := os.Stat(filepath.Join(tempdir, "b"))
+			rtest.OK(t, err)
+			fiC, err := os.Stat(filepath.Join(tempdir, "c"))
+			rtest.OK(t, err)
+			rtest.Assert(t, os.SameFile(fiB, fiC), "b and c are not hardlinked")
+
+			// the existing file is left untouched
+			buf, err = os.ReadFile(existing)
+			rtest.OK(t, err)
+			rtest.Equals(t, "local\n", string(buf))
+			fi, err := os.Stat(existing)
+			rtest.OK(t, err)
+			rtest.Equals(t, fs.FileMode(0o600), fi.Mode().Perm(), "unexpected permissions")
+			rtest.Assert(t, fi.ModTime().Equal(localTime), "unexpected mtime %v", fi.ModTime())
+
+			rtest.Equals(t, uint64(1), count)
+			rtest.Equals(t, progressState{
+				FilesFinished:   2,
+				FilesTotal:      2,
+				FilesSkipped:    1,
+				AllBytesWritten: 9,
+				AllBytesTotal:   9,
+				AllBytesSkipped: 9,
+			}, progress.state())
+		})
+	}
+}
+
 func TestRestorerOverwriteHardlinkedPartial(t *testing.T) {
 	baseTime := time.Now().Add(-time.Hour)
 	newTime := time.Now()
