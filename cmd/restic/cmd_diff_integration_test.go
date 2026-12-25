@@ -15,12 +15,13 @@ import (
 	rtest "github.com/restic/restic/internal/test"
 )
 
-func testRunDiffOutput(t testing.TB, gopts global.Options, firstSnapshotID string, secondSnapshotID string) (string, error) {
+func testRunDiffOutput(t testing.TB, gopts global.Options, args ...string) (string, error) {
 	buf, err := withCaptureStdout(t, gopts, func(ctx context.Context, gopts global.Options) error {
-		opts := DiffOptions{
-			ShowMetadata: false,
-		}
-		return runDiff(ctx, opts, gopts, []string{firstSnapshotID, secondSnapshotID}, gopts.Term)
+		cmd := newDiffCommand(&gopts)
+		cmd.SilenceErrors = true
+		cmd.SilenceUsage = true
+		cmd.SetArgs(args)
+		return cmd.ExecuteContext(ctx)
 	})
 	return buf.String(), err
 }
@@ -144,6 +145,40 @@ func TestDiff(t *testing.T) {
 	rtest.Assert(t, len(outQuiet) < len(out), "expected shorter output on quiet mode %v vs. %v", len(outQuiet), len(out))
 }
 
+func TestDiffSizes(t *testing.T) {
+	env, cleanup, first, second := setupDiffRepo(t)
+	defer cleanup()
+	env.gopts.Quiet = false
+
+	out, err := testRunDiffOutput(t, env.gopts, "--sizes", first, second)
+	rtest.OK(t, err)
+	for _, pattern := range []string{
+		`^- +262144 +.*/modfile$`,
+		`^M +524288 +.*/modfile1$`,
+		`^\+ +262144 +.*/modfile2$`,
+		`^\+ +0 +.*/submoddir2/subsubmoddir/$`,
+	} {
+		rtest.Assert(t, regexp.MustCompile("(?m)"+pattern).MatchString(out), "expected %v in output, got\n%v", pattern, out)
+	}
+
+	env.gopts.JSON = true
+	out, err = testRunDiffOutput(t, env.gopts, "--sizes", first, second)
+	rtest.OK(t, err)
+	sizes := make(map[string]uint64)
+	for line := range strings.Lines(out) {
+		var change Change
+		rtest.OK(t, json.Unmarshal([]byte(line), &change))
+		if change.MessageType == "change" {
+			rtest.Assert(t, change.Size != nil, "missing size in %v", line)
+			sizes[filepath.Base(change.Path)] = *change.Size
+		}
+	}
+	rtest.Equals(t, uint64(524288), sizes["modfile1"])
+	rtest.Equals(t, uint64(262144), sizes["modfile"])
+	size, ok := sizes["modfile4"]
+	rtest.Assert(t, ok && size == 0, "expected zero size for added directory, got %v", sizes)
+}
+
 type typeSniffer struct {
 	MessageType string `json:"message_type"`
 }
@@ -157,6 +192,8 @@ func TestDiffJSON(t *testing.T) {
 	env.gopts.JSON = true
 	out, err := testRunDiffOutput(t, env.gopts, firstSnapshotID, secondSnapshotID)
 	rtest.OK(t, err)
+
+	rtest.Assert(t, !strings.Contains(out, `"size":`), "unexpected size without --sizes in %v", out)
 
 	var stat DiffStatsContainer
 	var changes int

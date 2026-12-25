@@ -66,10 +66,12 @@ Exit status is 12 if the password is incorrect.
 // DiffOptions collects all options for the diff command.
 type DiffOptions struct {
 	ShowMetadata bool
+	ShowSizes    bool
 }
 
 func (opts *DiffOptions) AddFlags(f *pflag.FlagSet) {
 	f.BoolVar(&opts.ShowMetadata, "metadata", false, "print changes in metadata")
+	f.BoolVar(&opts.ShowSizes, "sizes", false, "show file sizes in bytes")
 }
 
 func loadSnapshot(ctx context.Context, be restic.Lister, repo restic.LoaderUnpacked, desc string) (*data.Snapshot, string, error) {
@@ -89,16 +91,29 @@ type Comparer struct {
 }
 
 type Change struct {
-	MessageType string `json:"message_type"` // "change"
-	Path        string `json:"path"`
-	Modifier    string `json:"modifier"`
+	MessageType string  `json:"message_type"` // "change"
+	Path        string  `json:"path"`
+	Modifier    string  `json:"modifier"`
+	Size        *uint64 `json:"size,omitempty"`
 }
 
 func NewChange(path string, mode string) *Change {
 	return &Change{MessageType: "change", Path: path, Modifier: mode}
 }
 
+func (c *Comparer) reportChange(path, mode string, node *data.Node) {
+	change := NewChange(path, mode)
+	if c.opts.ShowSizes {
+		change.Size = &node.Size
+	}
+	c.printChange(change)
+}
+
 func printTextDiffChange(S func(string, ...any), change *Change) {
+	if change.Size != nil {
+		S("%-5s%8d %v", change.Modifier, *change.Size, quote.String(change.Path))
+		return
+	}
 	S("%-5s%v", change.Modifier, quote.String(change.Path))
 }
 
@@ -201,7 +216,7 @@ func (c *Comparer) printDir(ctx context.Context, mode string, stats *DiffStat, b
 		if node.Type == data.NodeTypeDir {
 			name += "/"
 		}
-		c.printChange(NewChange(name, mode))
+		c.reportChange(name, mode, node)
 		stats.Add(node)
 		addBlobs(blobs, node)
 
@@ -311,7 +326,7 @@ func (c *Comparer) diffTree(ctx context.Context, stats *DiffStatsContainer, pref
 			}
 
 			if mod != "" {
-				c.printChange(NewChange(name, mod))
+				c.reportChange(name, mod, node2)
 			}
 
 			if node1.Type == data.NodeTypeDir && node2.Type == data.NodeTypeDir {
@@ -330,7 +345,7 @@ func (c *Comparer) diffTree(ctx context.Context, stats *DiffStatsContainer, pref
 			if node1.Type == data.NodeTypeDir {
 				prefix += "/"
 			}
-			c.printChange(NewChange(prefix, "-"))
+			c.reportChange(prefix, "-", node1)
 			stats.Removed.Add(node1)
 
 			if node1.Type == data.NodeTypeDir {
@@ -344,7 +359,7 @@ func (c *Comparer) diffTree(ctx context.Context, stats *DiffStatsContainer, pref
 			if node2.Type == data.NodeTypeDir {
 				prefix += "/"
 			}
-			c.printChange(NewChange(prefix, "+"))
+			c.reportChange(prefix, "+", node2)
 			stats.Added.Add(node2)
 
 			if node2.Type == data.NodeTypeDir {
