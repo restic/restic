@@ -10,3 +10,4 @@ Restic now compares those names using the case and normalization rules of the
 restore target. Case-sensitive filesystems still require an exact match.
 
 https://github.com/restic/restic/issues/22319
+https://github.com/restic/restic/pull/22320
