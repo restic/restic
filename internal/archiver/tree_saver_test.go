@@ -27,6 +27,7 @@ func (m *mockSaver) BlobBufferPool() *restic.BlobBufferPool {
 func (m *mockSaver) SaveBlobAsync(_ context.Context, _ restic.BlobType, buf *restic.BlobBuffer, id restic.ID, storeDuplicate bool, cb func(newID restic.ID, known bool, sizeInRepo int, err error)) {
 	// Fake async operation
 	go func() {
+		defer buf.Release()
 		m.mutex.Lock()
 		m.saved[string(buf.Data)]++
 		m.mutex.Unlock()
