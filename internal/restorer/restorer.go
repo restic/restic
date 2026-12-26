@@ -513,10 +513,9 @@ func (res *Restorer) removeUnexpectedFiles(ctx context.Context, target, location
 		return err
 	}
 
-	compare := comparableFilenames(target, entries)
-	keep := map[string]struct{}{}
-	for _, name := range expectedFilenames {
-		keep[compare(name)] = struct{}{}
+	keep, err := entriesToKeep(target, entries, expectedFilenames)
+	if err != nil {
+		return err
 	}
 
 	for _, entry := range entries {
@@ -524,7 +523,7 @@ func (res *Restorer) removeUnexpectedFiles(ctx context.Context, target, location
 			return ctx.Err()
 		}
 
-		if _, ok := keep[compare(entry)]; ok {
+		if _, ok := keep[entry]; ok {
 			continue
 		}
 
