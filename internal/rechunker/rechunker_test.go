@@ -1,15 +1,17 @@
 package rechunker
 
 import (
+	"context"
 	"testing"
 
 	"github.com/restic/chunker"
 
 	"github.com/restic/restic/internal/archiver"
 	"github.com/restic/restic/internal/data"
+	"github.com/restic/restic/internal/data/walker"
+	"github.com/restic/restic/internal/repository"
 	"github.com/restic/restic/internal/restic"
 	rtest "github.com/restic/restic/internal/test"
-	"github.com/restic/restic/internal/data/walker"
 )
 
 // prepareData prepares random data for rechunker test.
@@ -83,9 +85,9 @@ func TestRechunker(t *testing.T) {
 	tempdir := prepareData(t)
 
 	// prepare repositories
-	srcRepo := TestRepositoryWithPol(t, srcChunkerParam)
-	dstWantsRepo := TestRepositoryWithPol(t, dstChunkerParam)
-	dstTestsRepo := TestRepositoryWithPol(t, dstChunkerParam)
+	srcRepo := newTestRepositoryWithPol(t, srcChunkerParam)
+	dstWantsRepo := newTestRepositoryWithPol(t, dstChunkerParam)
+	dstTestsRepo := newTestRepositoryWithPol(t, dstChunkerParam)
 
 	srcSn := archiver.TestSnapshot(t, srcRepo, tempdir, nil)
 	dstWantsSn := archiver.TestSnapshot(t, dstWantsRepo, tempdir, nil)
@@ -185,4 +187,24 @@ func TestRechunker(t *testing.T) {
 			}
 		}
 	})
+}
+
+func newTestRepositoryWithPol(t *testing.T, pol chunker.Pol) restic.Repository {
+	t.Helper()
+	repository.TestUseLowSecurityKDFParameters(t)
+
+	be := repository.TestBackend(t)
+
+	repo, err := repository.New(be, repository.Options{})
+	if err != nil {
+		t.Fatalf("new repo failed: %v", err)
+	}
+
+	var version uint = restic.StableRepoVersion
+	err = repo.Init(context.TODO(), version, rtest.TestPassword, &pol)
+	if err != nil {
+		t.Fatalf("initialize repo failed: %v", err)
+	}
+
+	return repo
 }
