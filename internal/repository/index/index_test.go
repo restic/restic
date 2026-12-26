@@ -3,6 +3,7 @@ package index_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"math/rand"
 	"sync"
@@ -662,4 +663,41 @@ func TestEachByPackIgnoes(t *testing.T) {
 		rtest.Assert(t, b0.Type == restic.DataBlob && b0.Offset == 0 && b0.Length == 42, "wrong blob", b0)
 	}
 	rtest.Equals(t, expected, reported)
+}
+
+type failingIndexSaver struct {
+	fail bool
+}
+
+func (s *failingIndexSaver) Connections() uint {
+	return 1
+}
+
+func (s *failingIndexSaver) SaveUnpacked(_ context.Context, _ restic.FileType, buf []byte) (restic.ID, error) {
+	if s.fail {
+		return restic.ID{}, errors.New("simulated backend write error")
+	}
+	return restic.Hash(buf), nil
+}
+
+func TestSaveIndexErrorDoesNotRecordID(t *testing.T) {
+	idx := index.NewIndex()
+	idx.Finalize()
+
+	saver := &failingIndexSaver{fail: true}
+	_, err := idx.SaveIndex(context.TODO(), saver)
+	rtest.Assert(t, err != nil, "expected SaveIndex to fail")
+
+	ids, err := idx.IDs()
+	rtest.OK(t, err)
+	rtest.Equals(t, 0, len(ids))
+
+	// A retry after a failed save must succeed instead of panicking
+	// with "ID already set" for the null ID recorded by the failed save.
+	saver.fail = false
+	id, err := idx.SaveIndex(context.TODO(), saver)
+	rtest.OK(t, err)
+	ids, err = idx.IDs()
+	rtest.OK(t, err)
+	rtest.Equals(t, restic.IDs{id}, ids)
 }
