@@ -3,11 +3,13 @@ package backend
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	rtest "github.com/restic/restic/internal/test"
@@ -96,6 +98,71 @@ func TestCanceledRoundtrip(t *testing.T) {
 	// make linter happy
 	if resp != nil {
 		rtest.OK(t, resp.Body.Close())
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestRoundtripCleanup(t *testing.T) {
+	transportErr := errors.New("transport error")
+	for _, tc := range []struct {
+		name      string
+		transport roundTripFunc
+		wantErr   error
+		wantPanic any
+	}{
+		{"error", func(*http.Request) (*http.Response, error) {
+			return nil, transportErr
+		}, transportErr, nil},
+		{"timeout", func(req *http.Request) (*http.Response, error) {
+			<-req.Context().Done()
+			return nil, req.Context().Err()
+		}, errRequestTimeout, nil},
+		{"panic", func(*http.Request) (*http.Response, error) {
+			panic(transportErr)
+		}, nil, transportErr},
+		{"nil response", func(*http.Request) (*http.Response, error) {
+			return nil, nil
+		}, nil, nil},
+		{"nil body", func(*http.Request) (*http.Response, error) {
+			return &http.Response{}, nil
+		}, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var done <-chan struct{}
+				rt := newWatchdogRoundtripper(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					done = req.Context().Done()
+					return tc.transport(req)
+				}), time.Hour, 2)
+				req, err := http.NewRequestWithContext(t.Context(), "GET", "http://example.com", nil)
+				rtest.OK(t, err)
+
+				defer func() {
+					if p := recover(); p != tc.wantPanic {
+						t.Errorf("got panic %v, want %v", p, tc.wantPanic)
+					}
+					select {
+					case <-done:
+					default:
+						t.Error("watchdog context still active after RoundTrip")
+					}
+				}()
+
+				resp, err := rt.RoundTrip(req)
+				if err != tc.wantErr {
+					t.Errorf("got error %v, want %v", err, tc.wantErr)
+				}
+				if resp != nil && resp.Body != nil {
+					t.Error("unexpected response body")
+					rtest.OK(t, resp.Body.Close())
+				}
+			})
+		})
 	}
 }
 
