@@ -7,3 +7,4 @@ persisted. Restic now returns the write error without recording an
 ID, so a retry can succeed.
 
 https://github.com/restic/restic/issues/22325
+https://github.com/restic/restic/pull/22328
