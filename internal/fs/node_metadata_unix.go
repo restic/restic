@@ -9,6 +9,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// Linux capability numbers that decide whether metadata of a file the process
+// does not own can still be restored, see capability(7).
+const (
+	capChown  = 0 // CAP_CHOWN: change the owner and the group of a file
+	capFowner = 3 // CAP_FOWNER: change the mode and the timestamps of a file
+)
+
 // nodeOwnershipNeedsRestore reports whether the owner and group stored in node
 // differ from those of the file described by fi, mirroring what lchown would
 // change, and whether the current process can apply such a change.
@@ -33,7 +40,9 @@ func nodeOwnershipNeedsRestore(node *data.Node, fi *ExtendedFileInfo, ownershipB
 		return false, true
 	}
 
-	if os.Geteuid() == 0 {
+	// The superuser and processes with CAP_CHOWN may change the owner and the
+	// group of any file.
+	if os.Geteuid() == 0 || hasCapability(capChown) {
 		return true, true
 	}
 
@@ -77,7 +86,9 @@ func memberOfGroup(gid uint32) bool {
 // metadata (permissions, timestamps, extended attributes) of the file
 // described by fi.
 func canModifyMetadata(fi *ExtendedFileInfo) bool {
-	return os.Geteuid() == 0 || fi.UID == uint32(os.Geteuid())
+	// The superuser and processes with CAP_FOWNER may change the mode and
+	// the timestamps of files they do not own.
+	return os.Geteuid() == 0 || hasCapability(capFowner) || fi.UID == uint32(os.Geteuid())
 }
 
 // canModifyXattrs reports whether the current process can change the extended

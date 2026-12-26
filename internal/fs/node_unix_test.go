@@ -268,6 +268,9 @@ func TestNodeMetadataNeedsRestore(t *testing.T) {
 	case os.Geteuid() == 0:
 		rtest.Assert(t, needsRestore, "root can change the owner, so a restore is needed")
 		rtest.Equals(t, 0, len(warnings))
+	case hasCapability(capChown):
+		rtest.Assert(t, needsRestore, "CAP_CHOWN allows changing the owner, so a restore is needed")
+		rtest.Equals(t, 0, len(warnings))
 	default:
 		rtest.Assert(t, !needsRestore,
 			"an unprivileged user cannot change the owner, so no restore is needed")
