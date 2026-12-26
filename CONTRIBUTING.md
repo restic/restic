@@ -14,6 +14,11 @@ pull request in this case.
 Contributions are welcome in general, but expect long review times due to
 a general overload of the maintainers.
 
+> [!CAUTION]
+> Pull requests from new contributors are currently **closed automatically**.
+> This applies to new contributors and is unfortunately necessary due to the
+> large review backlog and the recent uptick in AI-generated contributions.
+
 AI tools usage **must** adhere to the guidelines in the [AI Policy](AI_POLICY.md).
 
 The restic project uses the GitHub infrastructure (see the
@@ -77,6 +82,11 @@ contains guidance on debugging and writing tests.
 
 Providing Patches
 =================
+
+> [!CAUTION]
+> Pull requests from new contributors are currently **closed automatically**.
+> This applies to new contributors and is unfortunately necessary due to the
+> large review backlog and the recent uptick in AI-generated contributions.
 
 You have fixed an annoying bug or have added a new feature? Very cool! Let's
 get it into the project! The workflow we're using is also described on the
