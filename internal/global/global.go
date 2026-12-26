@@ -298,6 +298,7 @@ func (gopts *Options) ResolveRepo() error {
 		if gopts.Repo == "" {
 			return errors.Fatalf("repository file %q is empty", gopts.RepositoryFile)
 		}
+		gopts.RepositoryFile = ""
 	}
 
 	return nil

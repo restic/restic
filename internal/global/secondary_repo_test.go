@@ -39,10 +39,9 @@ func TestFillSecondaryGlobalOpts(t *testing.T) {
 				PasswordFile:   "passwordFileDst",
 			},
 			DstGOpts: Options{
-				Repo:           "backupDstFromFile",
-				RepositoryFile: "backupDstFile",
-				Password:       "secretDst",
-				PasswordFile:   "passwordFileDst",
+				Repo:         "backupDstFromFile",
+				Password:     "secretDst",
+				PasswordFile: "passwordFileDst",
 			},
 			FromRepo: true,
 		},
@@ -54,7 +53,6 @@ func TestFillSecondaryGlobalOpts(t *testing.T) {
 			},
 			DstGOpts: Options{
 				Repo:            "backupDstFromFile",
-				RepositoryFile:  "backupDstFile",
 				Password:        "secretDst",
 				PasswordCommand: "echo secretDst",
 			},
@@ -78,10 +76,9 @@ func TestFillSecondaryGlobalOpts(t *testing.T) {
 				LegacyPasswordFile:   "passwordFileDst",
 			},
 			DstGOpts: Options{
-				Repo:           "backupSrcFromFile",
-				RepositoryFile: "backupSrcFile",
-				Password:       "secretDst",
-				PasswordFile:   "passwordFileDst",
+				Repo:         "backupSrcFromFile",
+				Password:     "secretDst",
+				PasswordFile: "passwordFileDst",
 			},
 		},
 		{
@@ -92,7 +89,6 @@ func TestFillSecondaryGlobalOpts(t *testing.T) {
 			},
 			DstGOpts: Options{
 				Repo:            "backupSrcFromFile",
-				RepositoryFile:  "backupSrcFile",
 				Password:        "secretDst",
 				PasswordCommand: "echo secretDst",
 			},
