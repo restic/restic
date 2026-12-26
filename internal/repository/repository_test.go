@@ -606,3 +606,31 @@ func TestSaveBlobAsyncErrorHandling(t *testing.T) {
 	rtest.Assert(t, errors.Is(err, context.Canceled), "expected context canceled error, got %v", err)
 	rtest.Assert(t, callbackCalled.Load(), "callback was not called")
 }
+
+func TestAssociatedBlobSetIntersectAndSub(t *testing.T) {
+	repo, _, _ := repository.TestRepositoryWithVersion(t, restic.StableRepoVersion)
+	var h [4]restic.BlobHandle
+	rtest.OK(t, repo.WithBlobUploader(t.Context(), func(ctx context.Context, uploader restic.BlobSaverWithAsync) error {
+		for i := range h {
+			id, _, _, err := uploader.SaveBlob(ctx, restic.DataBlob, fmt.Appendf(nil, "blob-%d", i), restic.ID{}, false)
+			if err != nil {
+				return err
+			}
+			h[i] = restic.BlobHandle{Type: restic.DataBlob, ID: id}
+		}
+		return nil
+	}))
+
+	a, b := repo.NewAssociatedBlobSet(), repo.NewAssociatedBlobSet()
+	for _, bh := range h[:3] {
+		a.Insert(bh)
+	}
+	for _, bh := range h[1:] {
+		b.Insert(bh)
+	}
+	inter, sub := a.Intersect(b), a.Sub(b)
+	rtest.Equals(t, 2, inter.Len())
+	rtest.Assert(t, !inter.Has(h[0]) && inter.Has(h[1]) && inter.Has(h[2]) && !inter.Has(h[3]), "unexpected intersection")
+	rtest.Equals(t, 1, sub.Len())
+	rtest.Assert(t, sub.Has(h[0]) && !sub.Has(h[1]) && !sub.Has(h[2]), "unexpected subtraction")
+}

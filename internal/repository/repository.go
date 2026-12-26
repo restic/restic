@@ -858,9 +858,15 @@ type associatedBlobSet struct {
 }
 
 func (s *associatedBlobSet) Intersect(other restic.AssociatedBlobSet) restic.AssociatedBlobSet {
+	if o, ok := other.(*associatedBlobSet); ok && o != nil {
+		return &associatedBlobSet{*s.AssociatedSet.Intersect(&o.AssociatedSet)}
+	}
 	return &associatedBlobSet{*s.AssociatedSet.Intersect(other)}
 }
 func (s *associatedBlobSet) Sub(other restic.AssociatedBlobSet) restic.AssociatedBlobSet {
+	if o, ok := other.(*associatedBlobSet); ok && o != nil {
+		return &associatedBlobSet{*s.AssociatedSet.Sub(&o.AssociatedSet)}
+	}
 	return &associatedBlobSet{*s.AssociatedSet.Sub(other)}
 }
 
