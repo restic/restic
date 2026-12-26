@@ -12,7 +12,8 @@ design first. Small bugfixes are an exception to this rule, just open a
 pull request in this case.
 
 Contributions are welcome in general, but expect long review times due to
-a general overload of the maintainers.
+a general overload of the maintainers. Please also consider whether an issue
+has actual impact or just addresses a theoretical problem.
 
 > [!CAUTION]
 > Pull requests from new contributors are currently **closed automatically**.
@@ -87,6 +88,9 @@ Providing Patches
 > Pull requests from new contributors are currently **closed automatically**.
 > This applies to new contributors and is unfortunately necessary due to the
 > large review backlog and the recent uptick in AI-generated contributions.
+
+Before working on a change, please consider whether an issue has actual impact
+or just addresses a theoretical problem.
 
 You have fixed an annoying bug or have added a new feature? Very cool! Let's
 get it into the project! The workflow we're using is also described on the
