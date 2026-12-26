@@ -399,6 +399,38 @@ func BenchmarkMasterIndexEach(b *testing.B) {
 	}
 }
 
+func BenchmarkMasterIndexListPacks(b *testing.B) {
+	const totalPacks = 50000
+	mIdx, _ := createRandomMasterIndex(b, rand.New(rand.NewSource(0)), 1, totalPacks)
+	allPackIDs := mIdx.Packs(nil).List()
+
+	for _, count := range []int{100, 1000, totalPacks} {
+		subset := restic.NewIDSet()
+		stride := totalPacks / count
+		for i := range count {
+			subset.Insert(allPackIDs[i*stride])
+		}
+		name := fmt.Sprintf("subset=%d", count)
+		if count == totalPacks {
+			name = fmt.Sprintf("all=%d", count)
+		}
+		b.Run(name, func(b *testing.B) {
+			ctx := b.Context()
+			b.ReportAllocs()
+			for b.Loop() {
+				packCount, blobCount := 0, 0
+				for pbs := range mIdx.ListPacks(ctx, subset) {
+					packCount++
+					blobCount += len(pbs.Blobs)
+				}
+				if packCount != count || blobCount == 0 {
+					b.Fatalf("unexpected counts: packs=%d blobs=%d", packCount, blobCount)
+				}
+			}
+		})
+	}
+}
+
 func BenchmarkMasterIndexGC(b *testing.B) {
 	mIdx, _ := createRandomMasterIndex(b, rand.New(rand.NewSource(0)), 100, 10000)
 
@@ -756,4 +788,80 @@ func TestRewriteFullPacks(t *testing.T) {
 
 	rtest.Equals(t, []*pack.PackedBlob{blobA}, mi2.Lookup(blobA.Handle()))
 	rtest.Equals(t, []*pack.PackedBlob{blobB}, mi2.Lookup(blobB.Handle()))
+}
+
+func TestMasterIndexListPacks(t *testing.T) {
+	t.Run("Empty", func(t *testing.T) {
+		mi := index.NewMasterIndex()
+		for pbs := range mi.ListPacks(t.Context(), restic.NewIDSet()) {
+			t.Fatalf("unexpected pack %v", pbs.PackID)
+		}
+	})
+
+	t.Run("MissingMixedAndSplitIndexes", func(t *testing.T) {
+		mi := index.NewMasterIndex()
+		packMixed, packMissing, packUnused := restic.NewRandomID(), restic.NewRandomID(), restic.NewRandomID()
+
+		blobData := pack.Blob{BlobHandle: restic.BlobHandle{Type: restic.DataBlob, ID: restic.NewRandomID()}, Length: 100, UncompressedLength: 150, Offset: 0}
+		blobTree := pack.Blob{BlobHandle: restic.BlobHandle{Type: restic.TreeBlob, ID: restic.NewRandomID()}, Length: 200, Offset: 100}
+		blobSplit := pack.Blob{BlobHandle: restic.BlobHandle{Type: restic.DataBlob, ID: restic.NewRandomID()}, Length: 50, Offset: 300}
+		blobUnused := pack.Blob{BlobHandle: restic.BlobHandle{Type: restic.DataBlob, ID: restic.NewRandomID()}, Length: 10, Offset: 0}
+
+		idx1 := index.NewIndex()
+		idx1.StorePack(packMixed, pack.Blobs{blobData, blobTree})
+		idx1.StorePack(packUnused, pack.Blobs{blobUnused})
+		idx1.Finalize()
+		rtest.OK(t, idx1.SetID(restic.NewRandomID()))
+		mi.Insert(idx1)
+		rtest.OK(t, mi.MergeFinalIndexes())
+
+		idx2 := index.NewIndex()
+		idx2.StorePack(packMixed, pack.Blobs{blobSplit})
+		mi.Insert(idx2)
+
+		got := make(map[restic.ID]pack.Blobs)
+		for pbs := range mi.ListPacks(t.Context(), restic.NewIDSet(packMixed, packMissing)) {
+			got[pbs.PackID] = pbs.Blobs
+		}
+
+		rtest.Equals(t, 2, len(got))
+		rtest.Assert(t, got[packMissing] == nil, "missing pack should emit nil blobs")
+		got[packMixed].Sort()
+		want := pack.Blobs{blobData, blobTree, blobSplit}
+		want.Sort()
+		rtest.Equals(t, want, got[packMixed])
+	})
+
+	t.Run("MultiBatchAndCancel", func(t *testing.T) {
+		const numPacks = 5000
+		mi, _ := createRandomMasterIndex(t, rand.New(rand.NewSource(42)), 1, numPacks)
+
+		want := make(map[restic.ID]pack.Blobs, numPacks)
+		for pb := range mi.Values() {
+			want[pb.PackID()] = append(want[pb.PackID()], pb.Blob)
+		}
+
+		allPacks := mi.Packs(nil)
+		rtest.Equals(t, numPacks, len(allPacks))
+
+		for pbs := range mi.ListPacks(t.Context(), allPacks) {
+			wantBlobs, ok := want[pbs.PackID]
+			rtest.Assert(t, ok, "unexpected pack %v", pbs.PackID)
+			pbs.Blobs.Sort()
+			wantBlobs.Sort()
+			rtest.Equals(t, wantBlobs, pbs.Blobs)
+			delete(want, pbs.PackID)
+		}
+		rtest.Equals(t, 0, len(want))
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		seen := 0
+		for range mi.ListPacks(ctx, allPacks) {
+			if seen++; seen == 5 {
+				cancel()
+			}
+		}
+		rtest.Assert(t, seen < numPacks, "expected early stop after cancel, got %d", seen)
+	})
 }

@@ -678,33 +678,56 @@ func (mi *MasterIndex) ListPacks(ctx context.Context, packs restic.IDSet) <-chan
 	out := make(chan PackBlobs)
 	go func() {
 		defer close(out)
-		// only resort a part of the index to keep the memory overhead bounded
-		for i := range byte(16) {
-			packBlob := make(map[restic.ID]pack.Blobs)
-			for pack := range packs {
-				if pack[0]&0xf == i {
-					packBlob[pack] = nil
-				}
-			}
-			if len(packBlob) == 0 {
+		if len(packs) == 0 {
+			return
+		}
+
+		// Keep peak memory bounded for large pack sets (same 1/16 bound as
+		// before), while scanning the index only once for smaller pack subsets.
+		const minPacksPerBatch = 4096
+		numBatches := 1
+		for numBatches < 16 && len(packs) > numBatches*minPacksPerBatch {
+			numBatches *= 2
+		}
+		batchMask := byte(numBatches - 1)
+
+		batches := make([][]restic.ID, numBatches)
+		for packID := range packs {
+			b := packID[0] & batchMask
+			batches[b] = append(batches[b], packID)
+		}
+
+		var packSlot []uint32
+		for b, batchPacks := range batches {
+			if len(batchPacks) == 0 {
 				continue
 			}
-			for pb := range mi.Values() {
-				if ctx.Err() != nil {
-					return
-				}
-				packID := pb.PackID()
-				if packs.Has(packID) && packID[0]&0xf == i {
-					packBlob[packID] = append(packBlob[packID], pb.Blob)
-				}
+			if ctx.Err() != nil {
+				return
+			}
+
+			batchMap := make(map[restic.ID]uint32, len(batchPacks))
+			results := make([]PackBlobs, len(batchPacks))
+			for i, packID := range batchPacks {
+				results[i].PackID = packID
+				batchMap[packID] = uint32(i + 1)
+			}
+			// allow GC of batch ID list once copied into results
+			batches[b] = nil
+
+			var ok bool
+			packSlot, ok = mi.collectPackBatch(ctx, batchMask, byte(b), batchMap, results, packSlot)
+			if !ok {
+				return
 			}
 
 			// pass on packs
-			for packID, pbs := range packBlob {
+			for i := range results {
+				pb := results[i]
 				// allow GC
-				packBlob[packID] = nil
+				results[i].Blobs = nil
 				select {
-				case out <- PackBlobs{PackID: packID, Blobs: pbs}:
+				case out <- pb:
 				case <-ctx.Done():
 					return
 				}
@@ -712,6 +735,78 @@ func (mi *MasterIndex) ListPacks(ctx context.Context, packs restic.IDSet) <-chan
 		}
 	}()
 	return out
+}
+
+func (mi *MasterIndex) collectPackBatch(ctx context.Context, batchMask, batchID byte, batchMap map[restic.ID]uint32, results []PackBlobs, packSlot []uint32) ([]uint32, bool) {
+	mi.idxMutex.RLock()
+	defer mi.idxMutex.RUnlock()
+
+	for _, idx := range mi.idx {
+		var ok bool
+		packSlot, ok = collectIndexPackBatch(ctx, idx, batchMask, batchID, batchMap, results, packSlot)
+		if !ok {
+			return packSlot, false
+		}
+	}
+	return packSlot, true
+}
+
+func collectIndexPackBatch(ctx context.Context, idx *Index, batchMask, batchID byte, batchMap map[restic.ID]uint32, results []PackBlobs, packSlot []uint32) ([]uint32, bool) {
+	idx.m.RLock()
+	defer idx.m.RUnlock()
+
+	if len(idx.packs) == 0 {
+		return packSlot, true
+	}
+
+	if cap(packSlot) < len(idx.packs) {
+		packSlot = make([]uint32, len(idx.packs))
+	} else {
+		packSlot = packSlot[:len(idx.packs)]
+		clear(packSlot)
+	}
+
+	matched := false
+	for pIdx, packID := range idx.packs {
+		if packID[0]&batchMask != batchID {
+			continue
+		}
+		if slot, ok := batchMap[packID]; ok {
+			packSlot[pIdx] = slot
+			matched = true
+		}
+	}
+	if !matched {
+		return packSlot, true
+	}
+
+	for typ := range idx.byType {
+		blobType := restic.BlobType(typ)
+		for block := range idx.byType[typ].blockList.blocks() {
+			if ctx.Err() != nil {
+				return packSlot, false
+			}
+			for i := range block {
+				e := &block[i]
+				slot := packSlot[e.packIndex]
+				if slot == 0 {
+					continue
+				}
+				dst := &results[slot-1].Blobs
+				if *dst == nil {
+					*dst = make(pack.Blobs, 0, 8)
+				}
+				*dst = append(*dst, pack.Blob{
+					BlobHandle:         restic.BlobHandle{ID: e.id, Type: blobType},
+					Length:             uint(e.length),
+					Offset:             uint(e.offset),
+					UncompressedLength: uint(e.uncompressedLength),
+				})
+			}
+		}
+	}
+
+	return packSlot, true
 }
 
 // Only for use by AssociatedSet
