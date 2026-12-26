@@ -4,6 +4,12 @@ patches for restic.
 Ways to Help Out
 ================
 
+> [!CAUTION]
+> Pull requests from new contributors are currently **closed automatically**.
+> This restriction is unfortunately necessary due to the large review backlog
+> and the recent massive uptick in AI-generated contributions. A maintainer
+> can reopen the pull request manually if the change looks useful.
+
 Thank you for your contribution! Always check if there is an existing issue and
 add a comment there or otherwise **open an issue first** if you plan to work
 on any larger amount of code or add a new significant feature.
@@ -12,13 +18,9 @@ design first. Small bugfixes are an exception to this rule, just open a
 pull request in this case.
 
 Contributions are welcome in general, but expect long review times due to
-a general overload of the maintainers. Please also consider whether an issue
-has actual impact or just addresses a theoretical problem.
-
-> [!CAUTION]
-> Pull requests from new contributors are currently **closed automatically**.
-> This applies to new contributors and is unfortunately necessary due to the
-> large review backlog and the recent uptick in AI-generated contributions.
+a general overload of the maintainers. New contributors must read the
+warning above. Please also consider whether an issue has actual impact or
+just addresses a theoretical problem.
 
 AI tools usage **must** adhere to the guidelines in the [AI Policy](AI_POLICY.md).
 
@@ -27,17 +29,10 @@ The restic project uses the GitHub infrastructure (see the
 as well as the [forum](https://forum.restic.net/) and the `#restic` channel
 on [irc.libera.chat](https://web.libera.chat/#restic).
 
-If you want to find an area that currently needs improving, have a look at the
-open issues listed at the [issues page](https://github.com/restic/restic/issues).
+Open issues are listed at the [issues page](https://github.com/restic/restic/issues).
 This is also the place for discussing enhancements to the restic tools.
-
-If you are unsure what to do, please have a look at the issues, especially
-those tagged
-[minor complexity](https://github.com/restic/restic/labels/help%3A%20minor%20complexity)
-or [good first issue](https://github.com/restic/restic/labels/help%3A%20good%20first%20issue).
 If you are already a bit experienced with the restic internals, take a look
 at the issues tagged as [help wanted](https://github.com/restic/restic/labels/help%3A%20wanted).
-
 
 Reporting Bugs
 ==============
@@ -86,11 +81,9 @@ Providing Patches
 
 > [!CAUTION]
 > Pull requests from new contributors are currently **closed automatically**.
-> This applies to new contributors and is unfortunately necessary due to the
-> large review backlog and the recent uptick in AI-generated contributions.
-
-Before working on a change, please consider whether an issue has actual impact
-or just addresses a theoretical problem.
+> This restriction is unfortunately necessary due to the large review backlog
+> and the recent massive uptick in AI-generated contributions. A maintainer
+> can reopen the pull request manually if the change looks useful.
 
 You have fixed an annoying bug or have added a new feature? Very cool! Let's
 get it into the project! The workflow we're using is also described on the
