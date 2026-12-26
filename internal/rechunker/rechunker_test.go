@@ -9,7 +9,7 @@ import (
 	"github.com/restic/restic/internal/data"
 	"github.com/restic/restic/internal/restic"
 	rtest "github.com/restic/restic/internal/test"
-	"github.com/restic/restic/internal/walker"
+	"github.com/restic/restic/internal/data/walker"
 )
 
 // prepareData prepares random data for rechunker test.

@@ -13,7 +13,7 @@ import (
 	"github.com/restic/restic/internal/data"
 	"github.com/restic/restic/internal/debug"
 	"github.com/restic/restic/internal/restic"
-	"github.com/restic/restic/internal/walker"
+	"github.com/restic/restic/internal/data/walker"
 	"golang.org/x/sync/errgroup"
 )
 
