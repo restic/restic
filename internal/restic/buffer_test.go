@@ -7,7 +7,7 @@ import (
 func TestBlobBufferPoolReuse(t *testing.T) {
 	success := false
 	// retries to avoid flakiness. The test can fail depending on the GC.
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		// Test that buffers are actually reused from the pool
 		pool := NewBlobBufferPool(1024)
 
@@ -38,7 +38,7 @@ func TestBlobBufferPoolReuse(t *testing.T) {
 func TestBlobBufferPoolLargeBuffers(t *testing.T) {
 	success := false
 	// retries to avoid flakiness. The test can fail depending on the GC.
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		// Test that buffers larger than defaultSize are not returned to pool
 		pool := NewBlobBufferPool(1024)
 		buf := pool.Get()

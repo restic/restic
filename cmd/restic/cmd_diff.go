@@ -13,6 +13,7 @@ import (
 	"github.com/restic/restic/internal/restic"
 	"github.com/restic/restic/internal/ui"
 	"github.com/restic/restic/internal/ui/progress"
+	"github.com/restic/restic/internal/ui/quote"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -98,7 +99,7 @@ func NewChange(path string, mode string) *Change {
 }
 
 func printTextDiffChange(S func(string, ...any), change *Change) {
-	S("%-5s%v", change.Modifier, ui.Quote(change.Path))
+	S("%-5s%v", change.Modifier, quote.String(change.Path))
 }
 
 // DiffStat collects stats for all types of items.

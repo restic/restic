@@ -25,6 +25,7 @@ import (
 	"github.com/restic/restic/internal/restic"
 	"github.com/restic/restic/internal/textfile"
 	"github.com/restic/restic/internal/ui"
+	"github.com/restic/restic/internal/ui/quote"
 	"github.com/spf13/pflag"
 
 	"github.com/restic/restic/internal/errors"
@@ -344,10 +345,10 @@ func hasRepositoryConfig(ctx context.Context, be backend.Backend, repo string, g
 	fi, err := be.Stat(ctx, backend.Handle{Type: backend.ConfigFile})
 	if be.IsNotExist(err) {
 		//nolint:staticcheck // capitalized error string is intentional
-		return fmt.Errorf("Fatal: %w: unable to open config file: %v\nIs there a repository at the following location?\n%v", ErrNoRepository, err, ui.Quote(location.StripPassword(gopts.Backends, repo)))
+		return fmt.Errorf("Fatal: %w: unable to open config file: %v\nIs there a repository at the following location?\n%v", ErrNoRepository, err, quote.String(location.StripPassword(gopts.Backends, repo)))
 	}
 	if err != nil {
-		return errors.Fatalf("unable to open config file: %v\n%v", err, ui.Quote(location.StripPassword(gopts.Backends, repo)))
+		return errors.Fatalf("unable to open config file: %v\n%v", err, quote.String(location.StripPassword(gopts.Backends, repo)))
 	}
 
 	if fi.Size == 0 {

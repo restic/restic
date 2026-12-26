@@ -1,8 +1,8 @@
 package ui
 
 import (
+	"bytes"
 	"encoding/json"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -106,56 +106,48 @@ func TestDisplayWidth(t *testing.T) {
 
 }
 
-func TestQuote(t *testing.T) {
+func TestEscapeWriterKeepsLayout(t *testing.T) {
 	for _, c := range []struct {
-		in        string
-		needQuote bool
+		in, want string
 	}{
-		{"foo.bar/baz", false},
-		{"föó_bàŕ-bãẑ", false},
-		{" foo ", false},
-		{"foo bar", false},
-		{"foo\nbar", true},
-		{"foo\rbar", true},
-		{"foo\abar", true},
-		{"\xff", true},
-		{`c:\foo\bar`, false},
-		// Issue #2260: terminal control characters.
-		{"\x1bm_red_is_beautiful", true},
+		{"PID 1 on host\n\tstack", "PID 1 on host\n\tstack"},
+		{"bell \a\nnext", "bell \\u0007\nnext"},
+		{"esc \x1b[2J", "esc \\u001b[2J"},
+		{"del \x7f", "del \\u007f"},
+		{"c1 \u009b2J", "c1 \\u009b2J"},
+		{"tag \U000e0067", "tag \\udb40\\udc67"},
+		{"bad \xff", "bad \\xff"},
+		{"repl \uFFFD", "repl \uFFFD"},
+		{"nbsp \u00a0", "nbsp \u00a0"},
+		{"pua \ue000", "pua \ue000"},
+		{"zwj \u200d", "zwj \\u200d"},
+		{"sep \u2028\u2029", "sep \u2028\u2029"},
+		{"{\"hostname\":\"ok\"}\n", "{\"hostname\":\"ok\"}\n"},
 	} {
-		if c.needQuote {
-			rtest.Equals(t, strconv.Quote(c.in), Quote(c.in))
-		} else {
-			rtest.Equals(t, c.in, Quote(c.in))
-		}
+		var buf bytes.Buffer
+		n, err := EscapeWriter(&buf).Write([]byte(c.in))
+		rtest.OK(t, err)
+		rtest.Equals(t, len(c.in), n)
+		rtest.Equals(t, c.want, buf.String())
 	}
 }
 
-func TestQuoteSlice(t *testing.T) {
-	in := []string{"ok", "a\nb", "plain"}
-	rtest.Equals(t, []string{"ok", strconv.Quote("a\nb"), "plain"}, QuoteSlice(in))
-	rtest.Equals(t, "a\nb", in[1])
-	rtest.Equals(t, []string{}, QuoteSlice(nil))
+func TestEscapeWriterForwardsEachWrite(t *testing.T) {
+	var buf bytes.Buffer
+	w := EscapeWriter(&buf)
+
+	n, err := w.Write([]byte("a\x1b"))
+	rtest.OK(t, err)
+	rtest.Equals(t, 2, n)
+	rtest.Equals(t, `a\u001b`, buf.String())
+
+	n, err = w.Write([]byte("b"))
+	rtest.OK(t, err)
+	rtest.Equals(t, 1, n)
+	rtest.Equals(t, `a\u001bb`, buf.String())
 }
 
-func TestEscapeControlsKeepsLayout(t *testing.T) {
-	in := "PID 1 on host\n\tstack"
-	rtest.Equals(t, in, EscapeControls(in))
-	rtest.Equals(t, "bell \\u0007\nnext", EscapeControls("bell \a\nnext"))
-	rtest.Equals(t, "esc \\u001b[2J", EscapeControls("esc \x1b[2J"))
-	rtest.Equals(t, "del \\u007f", EscapeControls("del \x7f"))
-	rtest.Equals(t, "c1 \\u009b2J", EscapeControls("c1 \u009b2J"))
-	rtest.Equals(t, "tag \\udb40\\udc67", EscapeControls("tag \U000e0067"))
-	rtest.Equals(t, "bad \\xff", EscapeControls("bad \xff"))
-	rtest.Equals(t, "repl \uFFFD", EscapeControls("repl \uFFFD"))
-	rtest.Equals(t, "nbsp \u00a0", EscapeControls("nbsp \u00a0"))
-	rtest.Equals(t, "pua \ue000", EscapeControls("pua \ue000"))
-	rtest.Equals(t, "zwj \\u200d", EscapeControls("zwj \u200d"))
-	rtest.Equals(t, "sep \u2028\u2029", EscapeControls("sep \u2028\u2029"))
-	rtest.Equals(t, "{\"hostname\":\"ok\"}\n", EscapeControls("{\"hostname\":\"ok\"}\n"))
-}
-
-func TestEscapeControlsJSONRoundTrip(t *testing.T) {
+func TestEscapeWriterJSONRoundTrip(t *testing.T) {
 	type payload struct {
 		Value string `json:"value"`
 	}
@@ -165,14 +157,19 @@ func TestEscapeControlsJSONRoundTrip(t *testing.T) {
 	raw, err := json.Marshal(in)
 	rtest.OK(t, err)
 
-	escaped := EscapeControls(string(raw))
+	var buf bytes.Buffer
+	n, err := EscapeWriter(&buf).Write(raw)
+	rtest.OK(t, err)
+	rtest.Equals(t, len(raw), n)
+
+	escaped := buf.String()
 	rtest.Assert(t, !strings.ContainsRune(escaped, '\x7f'), "raw DEL in %q", escaped)
 	rtest.Assert(t, !strings.ContainsRune(escaped, '\u009b'), "raw C1 CSI in %q", escaped)
 	rtest.Assert(t, !strings.ContainsRune(escaped, '\u202e'), "raw Bidi RLO in %q", escaped)
 	rtest.Assert(t, !strings.ContainsRune(escaped, '\U000e0067'), "raw non-BMP tag in %q", escaped)
 
 	var decoded payload
-	rtest.OK(t, json.Unmarshal([]byte(escaped), &decoded))
+	rtest.OK(t, json.Unmarshal(buf.Bytes(), &decoded))
 	rtest.Equals(t, in, decoded)
 }
 

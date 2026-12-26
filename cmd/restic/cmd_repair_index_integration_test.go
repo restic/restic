@@ -28,7 +28,7 @@ func testRebuildIndex(t *testing.T, backendTestHook global.BackendWrapper) {
 	env, cleanup := withTestEnvironment(t)
 	defer cleanup()
 
-	datafile := filepath.Join("..", "..", "internal", "checker", "testdata", "duplicate-packs-in-index-test-repo.tar.gz")
+	datafile := filepath.Join("..", "..", "internal", "data", "checker", "testdata", "duplicate-packs-in-index-test-repo.tar.gz")
 	rtest.SetupTarTestFixture(t, env.base, datafile)
 
 	out, _, err := testRunCheckOutput(t, env.gopts, false)
@@ -116,7 +116,7 @@ func TestRebuildIndexFailsOnAppendOnly(t *testing.T) {
 	env, cleanup := withTestEnvironment(t)
 	defer cleanup()
 
-	datafile := filepath.Join("..", "..", "internal", "checker", "testdata", "duplicate-packs-in-index-test-repo.tar.gz")
+	datafile := filepath.Join("..", "..", "internal", "data", "checker", "testdata", "duplicate-packs-in-index-test-repo.tar.gz")
 	rtest.SetupTarTestFixture(t, env.base, datafile)
 
 	env.gopts.BackendTestHook = func(r backend.Backend) (backend.Backend, error) {

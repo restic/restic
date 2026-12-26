@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/restic/restic/internal/ui"
+	"github.com/restic/restic/internal/ui/quote"
 )
 
 // TagList is a list of tags.
@@ -27,7 +27,7 @@ func splitTagList(s string) (TagList, error) {
 }
 
 func (l TagList) String() string {
-	return "[" + strings.Join(ui.QuoteSlice(l), ", ") + "]"
+	return "[" + strings.Join(quote.Slice(l), ", ") + "]"
 }
 
 // Set updates the TagList's value.

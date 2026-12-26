@@ -8,6 +8,7 @@ import (
 	"github.com/restic/restic/internal/restorer"
 	"github.com/restic/restic/internal/ui"
 	"github.com/restic/restic/internal/ui/progress"
+	"github.com/restic/restic/internal/ui/quote"
 )
 
 type textPrinter struct {
@@ -41,7 +42,7 @@ func (t *textPrinter) Update(p State, duration time.Duration) {
 }
 
 func (t *textPrinter) Error(item string, err error) error {
-	t.E("ignoring error for %s: %s\n", ui.Quote(item), err)
+	t.E("ignoring error for %s: %s\n", quote.String(item), err)
 	return nil
 }
 
@@ -65,9 +66,9 @@ func (t *textPrinter) CompleteItem(messageType restorer.ItemAction, item string,
 	}
 
 	if messageType == restorer.ActionDirRestored || messageType == restorer.ActionOtherRestored || messageType == restorer.ActionDeleted {
-		t.VV("%-9v %v", action, ui.Quote(item))
+		t.VV("%-9v %v", action, quote.String(item))
 	} else {
-		t.VV("%-9v %v with size %v", action, ui.Quote(item), ui.FormatBytes(size))
+		t.VV("%-9v %v with size %v", action, quote.String(item), ui.FormatBytes(size))
 	}
 }
 

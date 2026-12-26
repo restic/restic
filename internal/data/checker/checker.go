@@ -8,7 +8,6 @@ import (
 	"github.com/restic/restic/internal/data"
 	"github.com/restic/restic/internal/debug"
 	"github.com/restic/restic/internal/errors"
-	"github.com/restic/restic/internal/repository"
 	"github.com/restic/restic/internal/restic"
 )
 
@@ -18,7 +17,6 @@ import (
 // A Checker only tests for internal errors within the data structures of the
 // repository (e.g. missing blobs), and needs a valid Repository to work on.
 type Checker struct {
-	*repository.Checker
 	blobRefs struct {
 		sync.Mutex
 		M restic.AssociatedBlobSet
@@ -34,15 +32,9 @@ type Checker struct {
 	args           []string
 }
 
-type checkerRepository interface {
-	restic.Repository
-	Checker() *repository.Checker
-}
-
 // New returns a new checker which runs on repo.
-func New(repo checkerRepository, trackUnused bool) *Checker {
+func New(repo restic.Repository, trackUnused bool) *Checker {
 	c := &Checker{
-		Checker:     repo.Checker(),
 		repo:        repo,
 		trackUnused: trackUnused,
 	}
@@ -305,19 +297,18 @@ func (c *Checker) UnusedBlobs(ctx context.Context) (blobs restic.BlobHandles, er
 	return blobs, nil
 }
 
-// ReadPacks wraps repository.ReadPacks:
-// in case snapshot filtering is not active it calls repository.ReadPacks()
-// with an unmodified parameter list
-// Otherwise it calculates the packfiles needed, gets their sizes from the full
-// packfile set and submits them to repository.ReadPacks()
-func (c *Checker) ReadPacks(ctx context.Context, filter func(packs map[restic.ID]int64) map[restic.ID]int64, printer restic.Printer, errChan chan<- error) {
-	// no snapshot filtering, pass through
+// ReadPacksFilter returns filter unchanged when snapshot filtering is not
+// active. Otherwise it returns a filter that keeps the packs holding the blob
+// refs recorded by Structure, then applies filter to that set.
+//
+// With a snapshot filter, call Structure first. The blob refs are empty
+// before that, so the returned filter would select no packs.
+func (c *Checker) ReadPacksFilter(filter func(packs map[restic.ID]int64) map[restic.ID]int64) func(packs map[restic.ID]int64) map[restic.ID]int64 {
 	if !c.IsFiltered() {
-		c.Checker.ReadPacks(ctx, filter, printer, errChan)
-		return
+		return filter
 	}
 
-	packfileFilter := func(allPacks map[restic.ID]int64) map[restic.ID]int64 {
+	return func(allPacks map[restic.ID]int64) map[restic.ID]int64 {
 		filteredPacks := make(map[restic.ID]int64)
 		c.blobRefs.Lock()
 		defer c.blobRefs.Unlock()
@@ -331,6 +322,4 @@ func (c *Checker) ReadPacks(ctx context.Context, filter func(packs map[restic.ID
 
 		return filter(filteredPacks)
 	}
-
-	c.Checker.ReadPacks(ctx, packfileFilter, printer, errChan)
 }

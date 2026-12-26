@@ -18,8 +18,8 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/restic/restic/internal/backend"
 	"github.com/restic/restic/internal/backend/mem"
-	"github.com/restic/restic/internal/checker"
 	"github.com/restic/restic/internal/data"
+	"github.com/restic/restic/internal/data/checker"
 	"github.com/restic/restic/internal/errors"
 	"github.com/restic/restic/internal/feature"
 	"github.com/restic/restic/internal/fs"
@@ -377,7 +377,7 @@ func BenchmarkArchiverSaveFileConcurrent(b *testing.B) {
 	const numFiles = 64
 
 	d := TestDir{}
-	for i := 0; i < numFiles; i++ {
+	for i := range numFiles {
 		d[fmt.Sprintf("file%d", i)] = TestFile{
 			Content: string(rtest.Random(23+i, fileSize)),
 		}
@@ -401,7 +401,7 @@ func BenchmarkArchiverSaveFileConcurrent(b *testing.B) {
 			arch.runWorkers(ctx, wg, uploader)
 
 			var futures []futureNode
-			for j := 0; j < numFiles; j++ {
+			for j := range numFiles {
 				filename := filepath.Join(tempdir, fmt.Sprintf("file%d", j))
 				file, err := arch.FS.OpenFile(filename, fs.O_NOFOLLOW, false)
 				if err != nil {
@@ -1550,6 +1550,7 @@ func TestArchiverSnapshot(t *testing.T) {
 			}
 			TestEnsureSnapshot(t, repo, snapshotID, want)
 
+			repository.TestCheckRepo(t, repo)
 			checker.TestCheckRepo(t, repo)
 
 			// check that the snapshot contains the targets with absolute paths
@@ -1773,6 +1774,7 @@ func TestArchiverSnapshotSelect(t *testing.T) {
 			}
 			TestEnsureSnapshot(t, repo, snapshotID, want)
 
+			repository.TestCheckRepo(t, repo)
 			checker.TestCheckRepo(t, repo)
 		})
 	}
@@ -1862,6 +1864,7 @@ func TestArchiverExplicitBackupTarget(t *testing.T) {
 			t.Logf("saved as %v", snapshotID.Str())
 
 			TestEnsureSnapshot(t, repo, snapshotID, test.want)
+			repository.TestCheckRepo(t, repo)
 			checker.TestCheckRepo(t, repo)
 		})
 	}
@@ -2086,6 +2089,7 @@ func TestArchiverParent(t *testing.T) {
 				t.Logf("testfs: %v", testFS)
 			}
 
+			repository.TestCheckRepo(t, repo)
 			checker.TestCheckRepo(t, repo)
 		})
 	}
@@ -2240,6 +2244,7 @@ func TestArchiverErrorReporting(t *testing.T) {
 			}
 			TestEnsureSnapshot(t, repo, snapshotID, want)
 
+			repository.TestCheckRepo(t, repo)
 			checker.TestCheckRepo(t, repo)
 		})
 	}
@@ -2631,6 +2636,7 @@ func TestMetadataChanged(t *testing.T) {
 	// make sure the content matches
 	TestEnsureFileContent(context.Background(), t, repo, "testfile", node3, files["testfile"].(TestFile))
 
+	repository.TestCheckRepo(t, repo)
 	checker.TestCheckRepo(t, repo)
 }
 
