@@ -4,10 +4,6 @@ package fs
 
 import (
 	"os"
-	"os/user"
-	"slices"
-	"strconv"
-	"sync"
 
 	"github.com/restic/restic/internal/data"
 	"golang.org/x/sys/unix"
@@ -49,30 +45,32 @@ func nodeOwnershipNeedsRestore(node *data.Node, fi *ExtendedFileInfo, ownershipB
 	return true, appliable
 }
 
-var (
-	currentUserGroupIDs     []uint32
-	currentUserGroupIDsOnce sync.Once
-)
-
-// memberOfGroup reports whether the current user is a member of the group gid.
+// memberOfGroup reports whether the current process is a member of the group
+// gid.
+//
+// The kernel checks the group of an lchown(2) call against the credentials of
+// the calling process, that is its effective gid and its list of supplementary
+// groups. The user database is deliberately not consulted for this: with CGO
+// disabled, which is the default for the release builds, os/user only knows
+// the groups listed in /etc/passwd and /etc/group. That misses the groups of a
+// process started with an uid that is not listed in /etc/passwd, the groups of
+// a user known to LDAP or SSSD, and the additional groups of a process started
+// via sg(1), newgrp(1) or sudo -g.
 func memberOfGroup(gid uint32) bool {
-	currentUserGroupIDsOnce.Do(func() {
-		u, err := user.Current()
-		if err != nil {
-			return
-		}
-		gids, err := u.GroupIds()
-		if err != nil {
-			return
-		}
-		for _, g := range gids {
-			if id, err := strconv.ParseUint(g, 10, 32); err == nil {
-				currentUserGroupIDs = append(currentUserGroupIDs, uint32(id))
-			}
-		}
-	})
+	if uint32(os.Getegid()) == gid {
+		return true
+	}
 
-	return slices.Contains(currentUserGroupIDs, gid)
+	groups, err := os.Getgroups()
+	if err != nil {
+		return false
+	}
+	for _, g := range groups {
+		if g >= 0 && uint32(g) == gid {
+			return true
+		}
+	}
+	return false
 }
 
 // canModifyMetadata reports whether the current process can change the
