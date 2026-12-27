@@ -171,9 +171,16 @@ func (opts *Options) PreRun(needsPassword bool) error {
 		return err
 	}
 	opts.Extended = extendedOpts
+
 	if !needsPassword {
 		return nil
 	}
+
+	err = opts.ResolveRepo()
+	if err != nil {
+		return err
+	}
+
 	pwd, err := resolvePassword(opts, "RESTIC_PASSWORD")
 	if err != nil {
 		return errors.Fatalf("Resolving password failed: %v", err)
@@ -270,49 +277,44 @@ func ReadPasswordTwice(ctx context.Context, gopts Options, prompt1, prompt2 stri
 	return pw1, nil
 }
 
-func readRepo(gopts Options) (string, error) {
-	if gopts.Repo == "" && gopts.RepositoryFile == "" {
-		return "", errors.Fatal("Please specify repository location (-r or --repository-file)")
+func (opts *Options) ResolveRepo() error {
+	if opts.Repo == "" && opts.RepositoryFile == "" {
+		return errors.Fatal("Please specify repository location (-r or --repository-file)")
 	}
 
-	repo := gopts.Repo
-	if gopts.RepositoryFile != "" {
-		if repo != "" {
-			return "", errors.Fatal("Options -r and --repository-file are mutually exclusive, please specify only one")
+	if opts.RepositoryFile != "" {
+		if opts.Repo != "" {
+			return errors.Fatal("Options -r and --repository-file are mutually exclusive, please specify only one")
 		}
 
-		s, err := textfile.Read(gopts.RepositoryFile)
+		s, err := textfile.Read(opts.RepositoryFile)
 		if errors.Is(err, os.ErrNotExist) {
-			return "", errors.Fatalf("%q does not exist", gopts.RepositoryFile)
+			return errors.Fatalf("%q does not exist", opts.RepositoryFile)
 		}
 		if err != nil {
-			return "", err
+			return err
 		}
 
-		repo = strings.TrimSpace(string(s))
-		if repo == "" {
-			return "", errors.Fatalf("repository file %q is empty", gopts.RepositoryFile)
+		opts.Repo = strings.TrimSpace(string(s))
+		if opts.Repo == "" {
+			return errors.Fatalf("repository file %q is empty", opts.RepositoryFile)
 		}
+		opts.RepositoryFile = ""
 	}
 
-	return repo, nil
+	return nil
 }
 
 const maxKeys = 20
 
 // OpenRepository reads the password and opens the repository.
 func OpenRepository(ctx context.Context, gopts Options, printer restic.Printer) (*repository.Repository, error) {
-	repo, err := readRepo(gopts)
+	be, err := innerOpenBackend(ctx, gopts.Repo, gopts, gopts.Extended, false, printer)
 	if err != nil {
 		return nil, err
 	}
 
-	be, err := innerOpenBackend(ctx, repo, gopts, gopts.Extended, false, printer)
-	if err != nil {
-		return nil, err
-	}
-
-	err = hasRepositoryConfig(ctx, be, repo, gopts)
+	err = hasRepositoryConfig(ctx, be, gopts.Repo, gopts)
 	if err != nil {
 		return nil, err
 	}
@@ -466,11 +468,7 @@ func CreateRepository(ctx context.Context, gopts Options, version uint, chunkerP
 		return nil, errors.Fatalf("only repository versions between %v and %v are allowed", restic.MinRepoVersion, restic.MaxRepoVersion)
 	}
 
-	repo, err := readRepo(gopts)
-	if err != nil {
-		return nil, err
-	}
-
+	var err error
 	gopts.Password, err = ReadPasswordTwice(ctx, gopts,
 		"enter password for new repository: ",
 		"enter password again: ")
@@ -478,9 +476,9 @@ func CreateRepository(ctx context.Context, gopts Options, version uint, chunkerP
 		return nil, err
 	}
 
-	be, err := innerOpenBackend(ctx, repo, gopts, gopts.Extended, true, printer)
+	be, err := innerOpenBackend(ctx, gopts.Repo, gopts, gopts.Extended, true, printer)
 	if err != nil {
-		return nil, errors.Fatalf("create repository at %q failed: %v", location.StripPassword(gopts.Backends, repo), err)
+		return nil, errors.Fatalf("create repository at %q failed: %v", location.StripPassword(gopts.Backends, gopts.Repo), err)
 	}
 
 	s, err := createRepositoryInstance(be, gopts)
@@ -490,7 +488,7 @@ func CreateRepository(ctx context.Context, gopts Options, version uint, chunkerP
 
 	err = s.Init(ctx, version, gopts.Password, chunkerPolynomial)
 	if err != nil {
-		return nil, errors.Fatalf("create key in repository at %q failed: %v", location.StripPassword(gopts.Backends, repo), err)
+		return nil, errors.Fatalf("create key in repository at %q failed: %v", location.StripPassword(gopts.Backends, gopts.Repo), err)
 	}
 
 	return s, nil

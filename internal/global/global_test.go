@@ -14,15 +14,16 @@ import (
 	rtest "github.com/restic/restic/internal/test"
 )
 
-func TestReadRepo(t *testing.T) {
+func TestResolveRepo(t *testing.T) {
 	tempDir := rtest.TempDir(t)
 
 	// test --repo option
 	var gopts Options
 	gopts.Repo = tempDir
-	repo, err := readRepo(gopts)
+	err := gopts.ResolveRepo()
 	rtest.OK(t, err)
-	rtest.Equals(t, tempDir, repo)
+	rtest.Equals(t, tempDir, gopts.Repo)
+	rtest.Equals(t, "", gopts.RepositoryFile)
 
 	// test --repository-file option
 	foo := filepath.Join(tempDir, "foo")
@@ -31,19 +32,26 @@ func TestReadRepo(t *testing.T) {
 
 	var gopts2 Options
 	gopts2.RepositoryFile = foo
-	repo, err = readRepo(gopts2)
+	err = gopts2.ResolveRepo()
 	rtest.OK(t, err)
-	rtest.Equals(t, tempDir, repo)
+	rtest.Equals(t, tempDir, gopts2.Repo)
+	rtest.Equals(t, "", gopts2.RepositoryFile, "RepositoryFile should be cleared after resolving")
 
+	// test mutually exclusive options
 	var gopts3 Options
-	gopts3.RepositoryFile = foo + "-invalid"
-	_, err = readRepo(gopts3)
-	if err == nil {
-		t.Fatal("must not read repository path from invalid file path")
-	}
+	gopts3.Repo = tempDir
+	gopts3.RepositoryFile = foo
+	err = gopts3.ResolveRepo()
+	rtest.Assert(t, err != nil, "expected error for mutually exclusive options")
+
+	// test invalid file path
+	var gopts4 Options
+	gopts4.RepositoryFile = foo + "-invalid"
+	err = gopts4.ResolveRepo()
+	rtest.Assert(t, err != nil, "must not read repository path from invalid file path")
 }
 
-func TestReadRepoEmptyFile(t *testing.T) {
+func TestResolveRepoEmptyFile(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		content string
@@ -57,9 +65,11 @@ func TestReadRepoEmptyFile(t *testing.T) {
 			filename := filepath.Join(t.TempDir(), "repository")
 			rtest.OK(t, os.WriteFile(filename, []byte(tc.content), 0600))
 
-			repo, err := readRepo(Options{RepositoryFile: filename})
+			var opts Options
+			opts.RepositoryFile = filename
+			err := opts.ResolveRepo()
 			rtest.Assert(t, errors.IsFatal(err), "expected fatal error for empty repository file, got %v", err)
-			rtest.Equals(t, "", repo)
+			rtest.Equals(t, "", opts.Repo)
 			rtest.Assert(t, strings.Contains(err.Error(), strconv.Quote(filename)), "error should identify repository file, got %v", err)
 		})
 	}

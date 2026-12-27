@@ -13,6 +13,7 @@ import (
 	"time"
 
 	systemFuse "github.com/anacrolix/fuse"
+	"github.com/restic/restic/internal/backend/all"
 	"github.com/restic/restic/internal/data"
 	"github.com/restic/restic/internal/global"
 	"github.com/restic/restic/internal/restic"
@@ -217,9 +218,10 @@ func TestCheckMountpointOverlap(t *testing.T) {
 	repo := filepath.Join(tempdir, "repo")
 	repoSub := filepath.Join(repo, "sub")
 	sibling := filepath.Join(tempdir, "mnt")
-	for _, d := range []string{repo, repoSub, sibling} {
+	for _, d := range []string{repo, repoSub, sibling, repo + "-other"} {
 		rtest.OK(t, os.MkdirAll(d, 0700))
 	}
+	repoFile := filepath.Join(tempdir, "repository-file")
 
 	cases := []struct {
 		name    string
@@ -236,20 +238,42 @@ func TestCheckMountpointOverlap(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			rtest.OK(t, os.MkdirAll(tc.mount, 0700))
-			err := checkMountpointOverlap(tc.repo, tc.mount)
-			if tc.wantSub == "" {
+			rtest.OK(t, os.WriteFile(repoFile, []byte(tc.repo), 0600))
+
+			for _, gopts := range []global.Options{
+				{Repo: tc.repo, Backends: all.Backends()},
+				{RepositoryFile: repoFile, Backends: all.Backends()},
+			} {
+				err := gopts.ResolveRepo()
 				rtest.OK(t, err)
-				return
-			}
-			if err == nil {
-				t.Fatalf("expected error containing %q, got nil", tc.wantSub)
-			}
-			if !strings.Contains(err.Error(), tc.wantSub) {
-				t.Fatalf("error %q does not contain %q", err.Error(), tc.wantSub)
+				rtest.Equals(t, tc.repo, gopts.Repo)
+
+				err = validateMountpoint(tc.mount, gopts)
+				if tc.wantSub == "" {
+					rtest.OK(t, err)
+					continue
+				}
+				if err == nil {
+					t.Fatalf("expected error containing %q, got nil", tc.wantSub)
+				}
+				if !strings.Contains(err.Error(), tc.wantSub) {
+					t.Fatalf("error %q does not contain %q", err.Error(), tc.wantSub)
+				}
 			}
 		})
 	}
+
+	t.Run("rest backend", func(t *testing.T) {
+		// A rest backend is always fine
+		rtest.OK(t, os.WriteFile(repoFile, []byte("rest:http://rest-server.com:8000/\n"), 0600))
+		gopts := global.Options{RepositoryFile: repoFile, Backends: all.Backends()}
+		err := gopts.ResolveRepo()
+		rtest.OK(t, err)
+		// Ensure the current working directory is a parent directory of the repository.
+		t.Chdir(tempdir)
+		err = validateMountpoint(repo, gopts)
+		rtest.OK(t, err)
+	})
 }
 
 func TestCheckMountpointOverlapSymlink(t *testing.T) {
