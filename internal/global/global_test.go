@@ -14,38 +14,44 @@ import (
 	rtest "github.com/restic/restic/internal/test"
 )
 
-func TestReadRepo(t *testing.T) {
+func TestResolveRepo(t *testing.T) {
 	tempDir := rtest.TempDir(t)
 
 	// test --repo option
 	var gopts Options
 	gopts.Repo = tempDir
-	repo := gopts.Repo
-	rtest.Equals(t, tempDir, repo)
+	err := gopts.ResolveRepo()
+	rtest.OK(t, err)
+	rtest.Equals(t, tempDir, gopts.Repo)
+	rtest.Equals(t, "", gopts.RepositoryFile)
 
 	// test --repository-file option
 	foo := filepath.Join(tempDir, "foo")
-	err := os.WriteFile(foo, []byte(tempDir+"\n"), 0666)
+	err = os.WriteFile(foo, []byte(tempDir+"\n"), 0666)
 	rtest.OK(t, err)
 
 	var gopts2 Options
 	gopts2.RepositoryFile = foo
 	err = gopts2.ResolveRepo()
 	rtest.OK(t, err)
+	rtest.Equals(t, tempDir, gopts2.Repo)
+	rtest.Equals(t, "", gopts2.RepositoryFile, "RepositoryFile should be cleared after resolving")
 
-	repo = gopts2.Repo
-	rtest.OK(t, err)
-	rtest.Equals(t, tempDir, repo)
-
+	// test mutually exclusive options
 	var gopts3 Options
-	gopts3.RepositoryFile = foo + "-invalid"
+	gopts3.Repo = tempDir
+	gopts3.RepositoryFile = foo
 	err = gopts3.ResolveRepo()
-	if err == nil {
-		t.Fatal("must not read repository path from invalid file path")
-	}
+	rtest.Assert(t, err != nil, "expected error for mutually exclusive options")
+
+	// test invalid file path
+	var gopts4 Options
+	gopts4.RepositoryFile = foo + "-invalid"
+	err = gopts4.ResolveRepo()
+	rtest.Assert(t, err != nil, "must not read repository path from invalid file path")
 }
 
-func TestReadRepoEmptyFile(t *testing.T) {
+func TestResolveRepoEmptyFile(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		content string
@@ -61,7 +67,6 @@ func TestReadRepoEmptyFile(t *testing.T) {
 
 			var opts Options
 			opts.RepositoryFile = filename
-			opts.PreRun(false)
 			err := opts.ResolveRepo()
 			rtest.Assert(t, errors.IsFatal(err), "expected fatal error for empty repository file, got %v", err)
 			rtest.Equals(t, "", opts.Repo)
