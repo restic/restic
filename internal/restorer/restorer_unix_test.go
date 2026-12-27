@@ -4,15 +4,18 @@ package restorer
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/restic/restic/internal/repository"
+	"github.com/restic/restic/internal/restic"
 	rtest "github.com/restic/restic/internal/test"
 )
 
@@ -186,5 +189,71 @@ func TestRestorerOverwriteHardlinkedPartial(t *testing.T) {
 		// restore the old file content and link again for the next round
 		rtest.OK(t, os.Remove(target))
 		rtest.OK(t, os.Link(linked, target))
+	}
+}
+
+func TestRestorerOverwriteSkippedHardlink(t *testing.T) {
+	snapshotTime := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	localTime := time.Date(2025, 6, 7, 8, 9, 10, 0, time.UTC)
+	file := File{Data: "content: snapshot\n", Inode: 42, Links: 3, ModTime: snapshotTime}
+	names := []string{"a", "b", "c"}
+
+	repo := repository.TestRepository(t)
+	sn, _ := saveSnapshot(t, repo, Snapshot{
+		Nodes: map[string]Node{"a": file, "b": file, "c": file},
+	}, noopGetGenericAttributes)
+
+	for _, existing := range [][]string{{"a"}, {"b"}, {"a", "b"}} {
+		for _, overwrite := range []OverwriteBehavior{OverwriteAlways, OverwriteIfChanged, OverwriteIfNewer, OverwriteNever} {
+			t.Run(fmt.Sprintf("%v/%v", strings.Join(existing, ","), overwrite.String()), func(t *testing.T) {
+				tempdir := rtest.TempDir(t)
+				for _, name := range existing {
+					path := filepath.Join(tempdir, name)
+					rtest.OK(t, os.WriteFile(path, []byte("content: local\n"), 0o644))
+					rtest.OK(t, os.Chtimes(path, localTime, localTime))
+				}
+
+				progress := newTestProgress()
+				res := NewRestorer(repo, sn, Options{Overwrite: overwrite, Progress: progress})
+				count, err := res.RestoreTo(t.Context(), tempdir)
+				rtest.OK(t, err)
+
+				keepExisting := overwrite == OverwriteIfNewer || overwrite == OverwriteNever
+				skipped := 0
+				restored := 0
+				inodes := make(map[uint64]uint64)
+				for _, name := range names {
+					path := filepath.Join(tempdir, name)
+					buf, err := os.ReadFile(path)
+					rtest.OK(t, err)
+					fi, err := os.Stat(path)
+					rtest.OK(t, err)
+					st := fi.Sys().(*syscall.Stat_t)
+
+					if keepExisting && slices.Contains(existing, name) {
+						// skipped files must be left untouched
+						skipped++
+						rtest.Equals(t, "content: local\n", string(buf), name)
+						rtest.Assert(t, fi.ModTime().Equal(localTime), "%v: unexpected modification time %v", name, fi.ModTime())
+						rtest.Equals(t, uint64(1), uint64(st.Nlink), name)
+					} else {
+						restored++
+						rtest.Equals(t, "content: snapshot\n", string(buf), name)
+						inodes[uint64(st.Ino)] = uint64(st.Nlink)
+					}
+				}
+
+				// all restored names must be hard links of a single file
+				rtest.Equals(t, 1, len(inodes), "restored names are not hard linked")
+				for _, nlink := range inodes {
+					rtest.Equals(t, uint64(restored), nlink, "unexpected link count")
+				}
+				rtest.Equals(t, uint64(skipped), progress.state().FilesSkipped, "unexpected number of skipped files")
+
+				verified, err := res.VerifyFiles(t.Context(), tempdir, count, restic.NoopCounter)
+				rtest.OK(t, err)
+				rtest.Equals(t, 1, verified, "unexpected number of verified files")
+			})
+		}
 	}
 }
