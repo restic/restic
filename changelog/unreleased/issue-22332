@@ -10,4 +10,4 @@ implement it. Unknown flags are still rejected, and arguments after `--` are
 left unchanged.
 
 https://github.com/restic/restic/issues/22332
-https://github.com/restic/restic/pull/PLACEHOLDER
+https://github.com/restic/restic/pull/22337
