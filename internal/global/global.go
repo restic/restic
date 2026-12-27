@@ -276,29 +276,29 @@ func ReadPasswordTwice(ctx context.Context, gopts Options, prompt1, prompt2 stri
 	return pw1, nil
 }
 
-func (gopts *Options) ResolveRepo() error {
-	if gopts.Repo == "" && gopts.RepositoryFile == "" {
+func (opts *Options) ResolveRepo() error {
+	if opts.Repo == "" && opts.RepositoryFile == "" {
 		return errors.Fatal("Please specify repository location (-r or --repository-file)")
 	}
 
-	if gopts.RepositoryFile != "" {
-		if gopts.Repo != "" {
+	if opts.RepositoryFile != "" {
+		if opts.Repo != "" {
 			return errors.Fatal("Options -r and --repository-file are mutually exclusive, please specify only one")
 		}
 
-		s, err := textfile.Read(gopts.RepositoryFile)
+		s, err := textfile.Read(opts.RepositoryFile)
 		if errors.Is(err, os.ErrNotExist) {
-			return errors.Fatalf("%q does not exist", gopts.RepositoryFile)
+			return errors.Fatalf("%q does not exist", opts.RepositoryFile)
 		}
 		if err != nil {
 			return err
 		}
 
-		gopts.Repo = strings.TrimSpace(string(s))
-		if gopts.Repo == "" {
-			return errors.Fatalf("repository file %q is empty", gopts.RepositoryFile)
+		opts.Repo = strings.TrimSpace(string(s))
+		if opts.Repo == "" {
+			return errors.Fatalf("repository file %q is empty", opts.RepositoryFile)
 		}
-		gopts.RepositoryFile = ""
+		opts.RepositoryFile = ""
 	}
 
 	return nil
