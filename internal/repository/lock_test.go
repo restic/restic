@@ -176,6 +176,7 @@ type slowBackend struct {
 	backend.Backend
 	m     sync.Mutex
 	sleep time.Duration
+	saves int
 }
 
 func (b *slowBackend) Save(ctx context.Context, h backend.Handle, rd backend.RewindReader) error {
@@ -183,7 +184,56 @@ func (b *slowBackend) Save(ctx context.Context, h backend.Handle, rd backend.Rew
 	sleep := b.sleep
 	b.m.Unlock()
 	time.Sleep(sleep)
-	return b.Backend.Save(ctx, h, rd)
+	err := b.Backend.Save(ctx, h, rd)
+	if err == nil && h.Type == backend.LockFile {
+		b.m.Lock()
+		b.saves++
+		b.m.Unlock()
+	}
+	return err
+}
+
+func (b *slowBackend) lockSaves() int {
+	b.m.Lock()
+	defer b.m.Unlock()
+	return b.saves
+}
+
+type stallRemoveBackend struct {
+	backend.Backend
+	m             sync.Mutex
+	lastSavedLock backend.Handle
+	stalled       bool
+	removeStarted chan struct{}
+	releaseRemove chan struct{}
+}
+
+func (b *stallRemoveBackend) Save(ctx context.Context, h backend.Handle, rd backend.RewindReader) error {
+	err := b.Backend.Save(ctx, h, rd)
+	if err == nil && h.Type == backend.LockFile {
+		b.m.Lock()
+		b.lastSavedLock = h
+		b.m.Unlock()
+	}
+	return err
+}
+
+func (b *stallRemoveBackend) Remove(ctx context.Context, h backend.Handle) error {
+	if h.Type == backend.LockFile {
+		b.m.Lock()
+		shouldStall := !b.stalled
+		b.stalled = true
+		b.m.Unlock()
+		if shouldStall {
+			close(b.removeStarted)
+			select {
+			case <-b.releaseRemove:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	}
+	return b.Backend.Remove(ctx, h)
 }
 
 func TestLockSuccessfulStaleRefresh(t *testing.T) {
@@ -231,6 +281,109 @@ func TestLockSuccessfulStaleRefresh(t *testing.T) {
 
 		// Unlock should not crash
 		unlock()
+	})
+}
+
+func TestLockRefreshNoDeadlock(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var sb *slowBackend
+		repo, _ := openLockTestRepo(t, func(r backend.Backend) (backend.Backend, error) {
+			sb = &slowBackend{Backend: r}
+			return sb, nil
+		})
+
+		li := &locker{
+			retrySleepStart:       lockerInst.retrySleepStart,
+			retrySleepMax:         lockerInst.retrySleepMax,
+			refreshInterval:       500 * time.Millisecond,
+			refreshabilityTimeout: 2 * time.Second,
+		}
+
+		unlock, wrappedCtx := checkedLockRepo(context.Background(), t, repo, li, 0)
+		defer unlock()
+
+		// Delay the next normal refresh Save past refreshabilityTimeout so
+		// monitorLockRefresh requests a forced refresh while Save is in flight.
+		sb.m.Lock()
+		sb.sleep = 2500 * time.Millisecond
+		sb.m.Unlock()
+
+		time.Sleep(li.refreshabilityTimeout)
+		synctest.Wait()
+
+		sb.m.Lock()
+		sb.sleep = 0
+		sb.m.Unlock()
+
+		// Advance past slow-refresh completion (+1000ms) and two normal refresh ticks,
+		// while staying strictly before a second refreshabilityTimeout (+3000ms).
+		time.Sleep(2200 * time.Millisecond)
+		synctest.Wait()
+
+		rtest.OK(t, wrappedCtx.Err())
+		saves := sb.lockSaves()
+		rtest.Assert(t, saves >= 4,
+			"expected at least 4 lock saves (initial + slow refresh + forced stale refresh + resumed normal refresh), got %d", saves)
+	})
+}
+
+func TestLockStaleRefreshAfterSlowRemoveDetected(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var rawBe backend.Backend
+		var sb *stallRemoveBackend
+		repo, _ := openLockTestRepo(t, func(r backend.Backend) (backend.Backend, error) {
+			rawBe = r
+			sb = &stallRemoveBackend{
+				Backend:       r,
+				removeStarted: make(chan struct{}),
+				releaseRemove: make(chan struct{}),
+			}
+			return sb, nil
+		})
+
+		li := &locker{
+			retrySleepStart:       lockerInst.retrySleepStart,
+			retrySleepMax:         lockerInst.retrySleepMax,
+			refreshInterval:       500 * time.Millisecond,
+			refreshabilityTimeout: 2 * time.Second,
+		}
+
+		var releaseOnce sync.Once
+		release := func() {
+			releaseOnce.Do(func() {
+				close(sb.releaseRemove)
+			})
+		}
+
+		unlock, wrappedCtx := checkedLockRepo(context.Background(), t, repo, li, 0)
+		defer unlock()
+		defer release()
+
+		// Wait until the first normal refresh reaches adoptReplacementLock's Remove call.
+		<-sb.removeStarted
+
+		// Stall Remove past refreshabilityTimeout so monitorLockRefresh requests a forced stale-lock refresh.
+		time.Sleep(li.refreshabilityTimeout + li.refreshInterval)
+		synctest.Wait()
+
+		// Simulate another client removing the stale replacement lock directly from the backend.
+		sb.m.Lock()
+		replacement := sb.lastSavedLock
+		sb.m.Unlock()
+		rtest.OK(t, rawBe.Remove(context.Background(), replacement))
+
+		// Let adoptReplacementLock's Remove succeed so lock.refresh() returns nil.
+		release()
+
+		// Advance less than refreshabilityTimeout: tryRefreshStaleLock must run immediately
+		// and cancel wrappedCtx because the replacement lock no longer exists.
+		time.Sleep(500 * time.Millisecond)
+		synctest.Wait()
+
+		rtest.Assert(t, wrappedCtx.Err() != nil,
+			"expected context to be canceled after replacement lock was removed during slow refresh")
 	})
 }
 
