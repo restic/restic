@@ -24,6 +24,7 @@ func (s *saveBlobAsyncStub) BlobBufferPool() *restic.BlobBufferPool {
 }
 
 func (s *saveBlobAsyncStub) SaveBlobAsync(ctx context.Context, t restic.BlobType, buf *restic.BlobBuffer, id restic.ID, storeDuplicate bool, cb func(newID restic.ID, known bool, size int, err error)) {
+	defer buf.Release()
 	if s.err != nil {
 		cb(restic.ID{}, false, 0, s.err)
 		return
