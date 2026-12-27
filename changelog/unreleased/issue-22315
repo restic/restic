@@ -1,0 +1,15 @@
+Bugfix: `check` now checks all snapshots under all continitions
+
+`restic check` in the past - with snapshot filtering enabled - could get into a
+situation where problem with the snapshot records could stay undetected until
+a full check would be run.
+
+Now `restic check` wil always check all snapshot records and actually try to
+read them all. Any snapshot record problem will prevent `--read-data` or
+`--read-data-subset` to be run until all snapshot records are all readable.
+
+https://github.com/restic/restic/issues/21981
+https://github.com/restic/restic/issues/22315
+https://github.com/restic/restic/pull/22317
+https://github.com/restic/restic/pull/21982 (closed, not merged)
+
