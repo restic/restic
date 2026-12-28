@@ -115,7 +115,7 @@ func (opts *ExcludePatternOptions) Empty() bool {
 	return len(opts.Excludes) == 0 && len(opts.InsensitiveExcludes) == 0 && len(opts.ExcludeFiles) == 0 && len(opts.InsensitiveExcludeFiles) == 0
 }
 
-func (opts ExcludePatternOptions) CollectPatterns(warnf func(msg string, args ...any)) ([]RejectByNameFunc, error) {
+func (opts ExcludePatternOptions) CollectPatterns(kind PathType, warnf func(msg string, args ...any)) ([]RejectByNameFunc, error) {
 	var fs []RejectByNameFunc
 	// add patterns from file
 	if len(opts.ExcludeFiles) > 0 {
@@ -149,7 +149,7 @@ func (opts ExcludePatternOptions) CollectPatterns(warnf func(msg string, args ..
 			return nil, errors.Fatalf("--iexclude: %s", err)
 		}
 
-		fs = append(fs, RejectByInsensitivePattern(opts.InsensitiveExcludes, warnf))
+		fs = append(fs, RejectByInsensitivePattern(kind.patterns(opts.InsensitiveExcludes), warnf))
 	}
 
 	if len(opts.Excludes) > 0 {
@@ -157,7 +157,7 @@ func (opts ExcludePatternOptions) CollectPatterns(warnf func(msg string, args ..
 			return nil, errors.Fatalf("--exclude: %s", err)
 		}
 
-		fs = append(fs, RejectByPattern(opts.Excludes, warnf))
+		fs = append(fs, RejectByPattern(kind.patterns(opts.Excludes), warnf))
 	}
 	return fs, nil
 }

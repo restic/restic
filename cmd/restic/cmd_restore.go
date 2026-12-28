@@ -107,12 +107,12 @@ func runRestore(ctx context.Context, opts RestoreOptions, gopts global.Options,
 		printer = restoreui.NewTextProgress(term, gopts.Verbosity)
 	}
 
-	excludePatternFns, err := opts.ExcludePatternOptions.CollectPatterns(printer.E)
+	excludePatternFns, err := opts.ExcludePatternOptions.CollectPatterns(filter.SnapshotPath, printer.E)
 	if err != nil {
 		return err
 	}
 
-	includePatternFns, err := opts.IncludePatternOptions.CollectPatterns(printer.E)
+	includePatternFns, err := opts.IncludePatternOptions.CollectPatterns(filter.SnapshotPath, printer.E)
 	if err != nil {
 		return err
 	}
