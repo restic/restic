@@ -720,6 +720,44 @@ func TestCheckerMalformedTree(t *testing.T) {
 		"unexpected error message: %v", checkErr)
 }
 
+func TestCheckerSnapshotWithoutTree(t *testing.T) {
+	repo := repository.TestRepository(t)
+	ctx := t.Context()
+
+	// A snapshot without a tree reference still parses correctly, but must
+	// not crash the checker.
+	snapshot, err := data.NewSnapshot([]string{"/"}, nil, "test", time.Now())
+	test.OK(t, err)
+	_, err = data.SaveSnapshot(ctx, repo, snapshot)
+	test.OK(t, err)
+
+	for _, tc := range []struct {
+		name     string
+		filtered bool
+	}{
+		{"unfiltered", false},
+		{"filtered", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chkr := checker.New(repo, true)
+			filter := &data.SnapshotFilter{}
+			if tc.filtered {
+				filter.Hosts = []string{"test"}
+			}
+			test.OK(t, chkr.LoadSnapshots(ctx, filter, nil))
+			errs := collectErrors(ctx, func(ctx context.Context, errChan chan<- error) {
+				chkr.Structure(ctx, restic.NoopCounter, errChan)
+			})
+			test.Equals(t, 1, len(errs))
+
+			snapErr, ok := errs[0].(*checker.SnapshotError)
+			test.Assert(t, ok, "expected SnapshotError, got %T", errs[0])
+			test.Assert(t, strings.Contains(snapErr.Message.Error(), "has no tree"),
+				"unexpected error message: %v", snapErr.Message)
+		})
+	}
+}
+
 func BenchmarkCheckerSnapshotScaling(b *testing.B) {
 	counts := []int{50, 100, 200}
 	for _, count := range counts {

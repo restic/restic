@@ -96,6 +96,10 @@ func loadSnapshotTreeIDs(ctx context.Context, lister restic.Lister, repo restic.
 			errs = append(errs, &SnapshotError{ID: id.String(), Message: err})
 			return nil
 		}
+		if sn.Tree == nil {
+			errs = append(errs, &SnapshotError{ID: id.String(), Message: errors.New("has no tree")})
+			return nil
+		}
 		treeID := *sn.Tree
 		debug.Log("snapshot %v has tree %v", id, treeID)
 		ids = append(ids, treeID)
@@ -121,6 +125,10 @@ func (c *Checker) loadActiveTrees(ctx context.Context, snapshotFilter *data.Snap
 			errs = append(errs, &SnapshotError{ID: id, Message: err})
 			return nil
 		} else if sn != nil {
+			if sn.Tree == nil {
+				errs = append(errs, &SnapshotError{ID: id, Message: errors.New("has no tree")})
+				return nil
+			}
 			trees = append(trees, *sn.Tree)
 		}
 		return nil
