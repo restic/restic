@@ -551,6 +551,18 @@ a file size value the following command may be used:
     $ restic -r /srv/restic-repo check --read-data-subset=50M
     $ restic -r /srv/restic-repo check --read-data-subset=10G
 
+It is possible to restrict the reading of all data or a subset of all data to a
+set of snapshots of your choice. Use the standard filter methods to do this. You either specify
+one or more options (``--host``, ``--tag``, ``--path``) to define a snapshot set or you
+specify one or more snapshot IDs directly, including the string ``latest``. By doing so, when
+specifying one of the ``--read-data*`` options, instead of reading all packfiles (or a subset of it),
+you now limit the selection to all packfiles belonging to the specified filter group (or a subset of it).
+
+.. note:: Filtering only applies to the ``-read-data*`` keywords; the rest of the ``check`` command always operates on the whole repository.
+
+.. note:: In case you try to use snapshot filtering without any of the options ``--read-data*``, you will receive an error message ``extra arguments [...] not checked and ignored``.
+
+
 Finding things in the repository
 ================================
 
