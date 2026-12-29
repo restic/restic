@@ -21,9 +21,19 @@ func isNotSupported(err error) bool {
 	return false
 }
 
-// chmod changes the mode of the named file to mode.
+// chmod changes the mode of the named file to mode. It does not follow a
+// symlink in the last path element.
 func chmod(name string, mode os.FileMode) error {
-	err := os.Chmod(fixpath(name), mode)
+	var err error
+	for {
+		err = lchmod(fixpath(name), syscallMode(mode))
+		if err != syscall.EINTR {
+			break
+		}
+	}
+	if err != nil {
+		err = &os.PathError{Op: "chmod", Path: name, Err: err}
+	}
 
 	// ignore the error if the FS does not support setting this mode (e.g. CIFS with gvfs on Linux)
 	if err != nil && isNotSupported(err) {
@@ -31,4 +41,19 @@ func chmod(name string, mode os.FileMode) error {
 	}
 
 	return err
+}
+
+// syscallMode returns the syscall-specific mode bits from Go's portable mode bits.
+func syscallMode(mode os.FileMode) uint32 {
+	m := uint32(mode.Perm())
+	if mode&os.ModeSetuid != 0 {
+		m |= syscall.S_ISUID
+	}
+	if mode&os.ModeSetgid != 0 {
+		m |= syscall.S_ISGID
+	}
+	if mode&os.ModeSticky != 0 {
+		m |= syscall.S_ISVTX
+	}
+	return m
 }
