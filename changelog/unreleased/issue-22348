@@ -1,0 +1,10 @@
+Bugfix: Fix `forget` keeping duplicate days with mixed snapshot timezones
+
+When snapshots in one group carried different stored timezone offsets,
+`forget` could keep two snapshots from the same day for `--keep-daily`
+(and the other `--keep-*` policies) and remove the only snapshot from an
+older day instead. Restic now tracks every day/hour/week/month/year it
+has already kept for a policy, so revisiting an already kept bucket no
+longer consumes another retention slot.
+
+https://github.com/restic/restic/issues/22348

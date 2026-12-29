@@ -287,3 +287,28 @@ func TestApplyPolicy(t *testing.T) {
 		})
 	}
 }
+
+// Snapshots in one group may carry different stored timezone offsets, so
+// bucket keys (computed in each snapshot's local timezone) can revisit a
+// day that was already kept after an intervening different day. Such a
+// snapshot must not consume another --keep-daily slot.
+func TestApplyPolicyMixedTimezoneBuckets(t *testing.T) {
+	plus2 := time.FixedZone("UTC+2", 2*3600)
+	snaps := data.Snapshots{
+		{Hostname: "dec29-0100+02", Time: time.Date(2026, 12, 29, 1, 0, 0, 0, plus2)},
+		{Hostname: "dec28-2230Z", Time: time.Date(2026, 12, 28, 22, 30, 0, 0, time.UTC)},
+		{Hostname: "dec29-0015+02", Time: time.Date(2026, 12, 29, 0, 15, 0, 0, plus2)},
+		{Hostname: "dec27-1200Z", Time: time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)},
+	}
+	keep, remove, _ := data.ApplyPolicy(snaps, data.ExpirePolicy{Daily: 3})
+	names := func(snaps data.Snapshots) []string {
+		n := make([]string, 0, len(snaps))
+		for _, sn := range snaps {
+			n = append(n, sn.Hostname)
+		}
+		return n
+	}
+	if got, want := names(remove), []string{"dec29-0015+02"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("removed snapshots: want %v, got %v (keep %v)", want, got, names(keep))
+	}
+}

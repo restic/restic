@@ -195,32 +195,35 @@ func ApplyPolicy(list Snapshots, p ExpirePolicy) (keep, remove Snapshots, reason
 	}
 
 	// These buckets are for keeping last n snapshots of given type
+	// Seen tracks every bucket key kept so far, not just the previous
+	// one: snapshots with different stored timezone offsets can revisit
+	// an earlier bucket key after an intervening different key.
 	var buckets = [6]struct {
 		Count  int
 		bucker func(d time.Time, nr int) int
-		Last   int
+		Seen   map[int]bool
 		reason string
 	}{
-		{p.Last, always, -1, "last snapshot"},
-		{p.Hourly, ymdh, -1, "hourly snapshot"},
-		{p.Daily, ymd, -1, "daily snapshot"},
-		{p.Weekly, yw, -1, "weekly snapshot"},
-		{p.Monthly, ym, -1, "monthly snapshot"},
-		{p.Yearly, y, -1, "yearly snapshot"},
+		{p.Last, always, map[int]bool{}, "last snapshot"},
+		{p.Hourly, ymdh, map[int]bool{}, "hourly snapshot"},
+		{p.Daily, ymd, map[int]bool{}, "daily snapshot"},
+		{p.Weekly, yw, map[int]bool{}, "weekly snapshot"},
+		{p.Monthly, ym, map[int]bool{}, "monthly snapshot"},
+		{p.Yearly, y, map[int]bool{}, "yearly snapshot"},
 	}
 
 	// These buckets are for keeping snapshots of given type within duration
 	var bucketsWithin = [5]struct {
 		Within Duration
 		bucker func(d time.Time, nr int) int
-		Last   int
+		Seen   map[int]bool
 		reason string
 	}{
-		{p.WithinHourly, ymdh, -1, "hourly within"},
-		{p.WithinDaily, ymd, -1, "daily within"},
-		{p.WithinWeekly, yw, -1, "weekly within"},
-		{p.WithinMonthly, ym, -1, "monthly within"},
-		{p.WithinYearly, y, -1, "yearly within"},
+		{p.WithinHourly, ymdh, map[int]bool{}, "hourly within"},
+		{p.WithinDaily, ymd, map[int]bool{}, "daily within"},
+		{p.WithinWeekly, yw, map[int]bool{}, "weekly within"},
+		{p.WithinMonthly, ym, map[int]bool{}, "monthly within"},
+		{p.WithinYearly, y, map[int]bool{}, "yearly within"},
 	}
 
 	latest := findLatestTimestamp(list)
@@ -253,13 +256,13 @@ func ApplyPolicy(list Snapshots, p ExpirePolicy) (keep, remove Snapshots, reason
 				val := b.bucker(cur.Time, nr)
 				// also keep the oldest snapshot if the bucket has some counts left. This maximizes the
 				// the history length kept while some counts are left.
-				if val != b.Last || nr == len(list)-1 {
+				if !b.Seen[val] || nr == len(list)-1 {
 					debug.Log("keep %v %v, bucker %v, val %v\n", cur.Time, cur.id.Str(), i, val)
 					keepSnap = true
-					if val == b.Last && nr == len(list)-1 {
+					if b.Seen[val] && nr == len(list)-1 {
 						b.reason = fmt.Sprintf("oldest %v", b.reason)
 					}
-					buckets[i].Last = val
+					buckets[i].Seen[val] = true
 					if buckets[i].Count > 0 {
 						buckets[i].Count--
 					}
@@ -275,13 +278,13 @@ func ApplyPolicy(list Snapshots, p ExpirePolicy) (keep, remove Snapshots, reason
 
 				if cur.Time.After(t) {
 					val := b.bucker(cur.Time, nr)
-					if val != b.Last || nr == len(list)-1 {
-						debug.Log("keep %v, time %v, ID %v, bucker %v, val %v %v\n", b.reason, cur.Time, cur.id.Str(), i, val, b.Last)
+					if !b.Seen[val] || nr == len(list)-1 {
+						debug.Log("keep %v, time %v, ID %v, bucker %v, val %v\n", b.reason, cur.Time, cur.id.Str(), i, val)
 						keepSnap = true
-						if val == b.Last && nr == len(list)-1 {
+						if b.Seen[val] && nr == len(list)-1 {
 							b.reason = fmt.Sprintf("oldest %v", b.reason)
 						}
-						bucketsWithin[i].Last = val
+						bucketsWithin[i].Seen[val] = true
 						keepSnapReasons = append(keepSnapReasons, fmt.Sprintf("%v %v", b.reason, b.Within))
 					}
 				}
