@@ -356,6 +356,22 @@ func TestRestorer(t *testing.T) {
 				},
 			},
 		},
+		{
+			Snapshot: Snapshot{
+				Nodes: map[string]Node{
+					"a\x00b": File{Data: "foo\n"},
+					"top":    File{Data: "toplevel file"},
+				},
+			},
+			Files: map[string]string{
+				"top": "toplevel file",
+			},
+			ErrorsMust: map[string]map[string]struct{}{
+				`/`: {
+					`invalid child node name "a\x00b"`: struct{}{},
+				},
+			},
+		},
 	}
 
 	for _, test := range tests {

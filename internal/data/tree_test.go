@@ -161,6 +161,37 @@ func TestEnforceTreeOrder(t *testing.T) {
 	rtest.Assert(t, decode != nil && decode.Error() == "decode", "missing decode error, got %v", decode)
 }
 
+func TestIsValidNodeName(t *testing.T) {
+	// a backslash is a regular character in file names except on Windows
+	backslashValid := runtime.GOOS != "windows"
+	for _, test := range []struct {
+		name  string
+		valid bool
+	}{
+		{"file", true},
+		{"with space", true},
+		{"äöü", true},
+		{".hidden", true},
+		{"..foo", true},
+		{"...", true},
+		{"", false},
+		{".", false},
+		{"..", false},
+		{"/", false},
+		{"/abs", false},
+		{"a/b", false},
+		{"a/", false},
+		{"../a", false},
+		{"a/..", false},
+		{"a\x00b", false},
+		{`a\b`, backslashValid},
+		{`..\a`, backslashValid},
+		{`C:\a`, backslashValid},
+	} {
+		rtest.Assert(t, data.IsValidNodeName(test.name) == test.valid, "IsValidNodeName(%q) != %v", test.name, test.valid)
+	}
+}
+
 func TestEmptyLoadTree(t *testing.T) {
 	repo := repository.TestRepository(t)
 
