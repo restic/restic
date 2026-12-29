@@ -260,19 +260,22 @@ func (r *fileRestorer) truncateFileToSize(location string, size int64) error {
 }
 
 type blobToFileOffsetsMapping map[restic.ID]struct {
-	files map[*fileInfo][]int64 // file -> offsets (plural!) of the blob in the file
-	blob  restic.BlobHandle
+	files  map[*fileInfo][]int64 // file -> offsets (plural!) of the blob in the file
+	blob   restic.BlobHandle
+	length uint // plaintext length according to the index entry used to calculate the offsets
 }
 
 func (r *fileRestorer) downloadPack(ctx context.Context, pack *packInfo) error {
 	// calculate blob->[]files->[]offsets mappings
 	blobs := make(blobToFileOffsetsMapping)
 	for file := range pack.files {
-		addBlob := func(blob restic.BlobHandle, fileOffset int64) {
+		addBlob := func(pb restic.PackBlob, fileOffset int64) {
+			blob := pb.Handle()
 			blobInfo, ok := blobs[blob.ID]
 			if !ok {
 				blobInfo.files = make(map[*fileInfo][]int64)
 				blobInfo.blob = blob
+				blobInfo.length = pb.PlaintextLength()
 				blobs[blob.ID] = blobInfo
 			}
 			blobInfo.files[file] = append(blobInfo.files[file], fileOffset)
@@ -280,7 +283,7 @@ func (r *fileRestorer) downloadPack(ctx context.Context, pack *packInfo) error {
 		if fileBlobs, ok := file.blobs.(restic.IDs); ok {
 			err := r.forEachBlob(fileBlobs, func(blob restic.PackBlob, idx int, fileOffset int64) {
 				if blob.PackID().Equal(pack.id) && !file.state.HasMatchingBlob(idx) {
-					addBlob(blob.Handle(), fileOffset)
+					addBlob(blob, fileOffset)
 				}
 			})
 			if err != nil {
@@ -292,7 +295,7 @@ func (r *fileRestorer) downloadPack(ctx context.Context, pack *packInfo) error {
 				idxPacks := r.idx(restic.BlobHandle{Type: restic.DataBlob, ID: blob.id})
 				for _, idxPack := range idxPacks {
 					if idxPack.PackID().Equal(pack.id) {
-						addBlob(idxPack.Handle(), blob.offset)
+						addBlob(idxPack, blob.offset)
 						break
 					}
 				}
@@ -351,6 +354,12 @@ func (r *fileRestorer) downloadBlobs(ctx context.Context, packID restic.ID,
 		func(h restic.BlobHandle, blobData []byte, err error) error {
 			processedBlobs.Insert(h)
 			blob := blobs[h.ID]
+			if err == nil && uint(len(blobData)) != blob.length {
+				// the offsets of the following blobs in a file were derived from the length in
+				// the index. Writing a blob with a different length would misplace them.
+				err = errors.Errorf("blob %v has length %d, but the index entry for pack %v claims %d",
+					h.ID.Str(), len(blobData), packID, blob.length)
+			}
 			if err != nil {
 				for file := range blob.files {
 					if errFile := r.sanitizeError(file, err); errFile != nil {

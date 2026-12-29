@@ -417,7 +417,7 @@ func checkPackInner(ctx context.Context, r *Repository, id restic.ID, blobs pack
 		blobErrors = nil
 
 		it := newPackBlobIterator(id, newBufReader(bufRd), 0, blobs, r.Key(), dec)
-		for {
+		for i := 0; ; i++ {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -432,6 +432,10 @@ func checkPackInner(ctx context.Context, r *Repository, id restic.ID, blobs pack
 			if val.Err != nil {
 				debug.Log("  error verifying blob %v: %v", val.Handle.ID, val.Err)
 				blobErrors = append(blobErrors, errors.Errorf("blob %v: %v", val.Handle.ID, val.Err))
+			} else if length := blobs[i].DataLength(); uint(len(val.Plaintext)) != length {
+				// restore and mount derive the position of a blob within a file from this length
+				debug.Log("  blob %v has length %d, index claims %d", val.Handle.ID, len(val.Plaintext), length)
+				blobErrors = append(blobErrors, errors.Errorf("blob %v has length %d, but the index claims %d", val.Handle.ID, len(val.Plaintext), length))
 			}
 		}
 
