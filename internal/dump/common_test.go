@@ -2,6 +2,7 @@ package dump
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"context"
 	"io"
@@ -164,4 +165,86 @@ func TestDumpSkipsUnorderedNodes(t *testing.T) {
 		names = append(names, hdr.Name)
 	}
 	rtest.Equals(t, []string{"m", "sub/", "sub/m", "sub/z", "z"}, names)
+}
+
+func TestDumpSkipsInvalidNodeNames(t *testing.T) {
+	ctx := t.Context()
+	repo := repository.TestRepository(t)
+
+	var rootID restic.ID
+	rtest.OK(t, repo.WithBlobUploader(ctx, func(ctx context.Context, uploader restic.BlobSaverWithAsync) error {
+		file := func(name string) *data.Node {
+			return &data.Node{Name: name, Type: data.NodeTypeFile, Content: restic.IDs{}}
+		}
+		dir := func(name string, nodes ...*data.Node) *data.Node {
+			id := data.TestSaveUnorderedTree(t, ctx, uploader, nodes)
+			return &data.Node{Name: name, Type: data.NodeTypeDir, Subtree: &id}
+		}
+		// The names are in order, only the name check applies.
+		rootID = data.TestSaveUnorderedTree(t, ctx, uploader, []*data.Node{
+			dir("..", file("escaped")),
+			file("../file"),
+			file("a/b"),
+			dir("sub",
+				dir("..", file("escaped")),
+				file("../file"),
+				dir("dir", file("..")),
+				file("e/f"),
+				file("kept"),
+			),
+			file("z"),
+		})
+		return nil
+	}))
+
+	type report struct {
+		path string
+		err  string
+	}
+	wantReported := []report{
+		{"/target/dir", `invalid child node name ".."`},
+		{"/target/dir", `invalid child node name "../file"`},
+		{"/target/dir", `invalid child node name "a/b"`},
+		{"/target/dir/sub", `invalid child node name ".."`},
+		{"/target/dir/sub", `invalid child node name "../file"`},
+		{"/target/dir/sub/dir", `invalid child node name ".."`},
+		{"/target/dir/sub", `invalid child node name "e/f"`},
+	}
+	wantNames := []string{"target/dir/sub/", "target/dir/sub/dir/", "target/dir/sub/kept", "target/dir/z"}
+
+	for _, format := range []string{"tar", "zip"} {
+		t.Run(format, func(t *testing.T) {
+			tree, err := data.LoadTree(ctx, repo, rootID)
+			rtest.OK(t, err)
+
+			var reported []report
+			dst := &bytes.Buffer{}
+			d := New(format, repo, dst)
+			d.Error = func(nodePath string, err error) {
+				reported = append(reported, report{nodePath, err.Error()})
+			}
+			rtest.OK(t, d.DumpTree(ctx, tree, "/target/dir"))
+
+			var names []string
+			if format == "tar" {
+				tr := tar.NewReader(dst)
+				for {
+					hdr, err := tr.Next()
+					if errors.Is(err, io.EOF) {
+						break
+					}
+					rtest.OK(t, err)
+					names = append(names, hdr.Name)
+				}
+			} else {
+				zr, err := zip.NewReader(bytes.NewReader(dst.Bytes()), int64(dst.Len()))
+				rtest.OK(t, err)
+				for _, f := range zr.File {
+					names = append(names, f.Name)
+				}
+			}
+			rtest.Equals(t, wantNames, names)
+			rtest.Equals(t, wantReported, reported)
+		})
+	}
 }
