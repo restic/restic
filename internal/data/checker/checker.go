@@ -282,7 +282,7 @@ func (c *Checker) SelectPackfiles(ctx context.Context, snapshotFilter *data.Snap
 	trees := make([]restic.ID, 0, len(args))
 	err := snapshotFilter.FindAll(ctx, c.snapshots, c.repo, args, func(id string, sn *data.Snapshot, err error) error {
 		if err != nil {
-			printer.E("suppressing error for snapshot %v - error was %v", id, err)
+			printer.E("suppressing error for snapshot id %v - error was '%v'", id, err)
 			return nil
 		} else if sn != nil {
 			trees = append(trees, *sn.Tree)

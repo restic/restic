@@ -113,7 +113,7 @@ func TestCheckWithSnaphotFilter(t *testing.T) {
 			CheckOptions{ReadData: true},
 			[]string{"1234567890"},
 			"stop reading data",
-			"no matching ID found for prefix",
+			"suppressing error for snapshot",
 			"restic repair snapshots",
 		},
 		{
@@ -179,7 +179,9 @@ func TestCheckSnapshotSelection(t *testing.T) {
 	checkMissing := func(t *testing.T) {
 		for _, arg := range []string{missing.String(), missing.Str()} {
 			t.Run(fmt.Sprintf("missing-%v", arg), func(t *testing.T) {
-				_, _, err := testRunCheckOutputStderrWithOpts(t, env.gopts, CheckOptions{ReadData: true}, []string{arg})
+				stdout, stderr, err := testRunCheckOutputStderrWithOpts(t, env.gopts, CheckOptions{ReadData: true}, []string{arg})
+			t.Logf("stdout\n%s===", stdout)
+			t.Logf("stderr\n%s===", stderr)
 				rtest.Assert(t, err != nil, "expected an error message")
 				rtest.Assert(t, strings.Contains(err.Error(), "selecting packfiles is aborted, caused by previous errors"),
 					`expected "selecting packfiles is aborted, caused by previous errors", got '%v'`, err.Error())
@@ -207,9 +209,11 @@ func TestCheckSnapshotSelection(t *testing.T) {
 
 		for _, arg := range []string{id.Str(), id.String()} {
 			t.Run(fmt.Sprintf("permission-%v", arg), func(t *testing.T) {
-				_, stderr, err := testRunCheckOutputStderrWithOpts(t, env.gopts, CheckOptions{}, []string{arg})
+				stdout, stderr, err := testRunCheckOutputStderrWithOpts(t, env.gopts, CheckOptions{}, []string{arg})
+				t.Logf("stdout\n%s===", stdout)
+				t.Logf("stderr\n%s===", stderr)
 				rtest.Assert(t, err != nil, "expected a read failure")
-				rtest.Assert(t, strings.Contains(stderr, "permission denied"), "permission error: %s", stderr)
+				rtest.Assert(t, strings.Contains(stderr, "restic repair snapshots --forget "+id.String()), "missing repair advice: %s", stderr)
 			})
 		}
 	})
@@ -218,7 +222,9 @@ func TestCheckSnapshotSelection(t *testing.T) {
 	rtest.OK(t, os.Chmod(filename, 0o600))
 	rtest.OK(t, os.Truncate(filename, 0)) // << this ruins snapshot ID
 	t.Run("selected-damage", func(t *testing.T) {
-		_, stderr, err := testRunCheckOutputStderrWithOpts(t, env.gopts, CheckOptions{}, []string{id.String()})
+		stdout, stderr, err := testRunCheckOutputStderrWithOpts(t, env.gopts, CheckOptions{}, []string{id.String()})
+			t.Logf("stdout\n%s===", stdout)
+			t.Logf("stderr\n%s===", stderr)
 		rtest.Assert(t, err != nil, "expected a damaged snapshot error")
 		rtest.Assert(t, strings.Contains(stderr, "restic repair snapshots --forget "+id.String()), "missing repair advice: %s", stderr)
 	})

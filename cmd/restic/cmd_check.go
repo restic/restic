@@ -349,7 +349,9 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 		chkr.Structure(ctx, bar, errChan)
 	})
 
+	missingSnapshotError := false
 	for err := range errChan {
+		printer.E("incoming %v", err)
 		switch e := err.(type) {
 		case *checker.TreeError:
 			printer.E("error for tree %v:\n", e.ID.Str())
@@ -359,9 +361,10 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 			}
 			errorsFound = true
 		case *checker.SnapshotError:
+			missingSnapshotError = true
 			var noID *restic.NoIDByPrefixError
-			if chkr.IsFiltered() && errors.As(e.Message, &noID) {
-				printer.E("warning: %v, ignored", e)
+			if errors.As(e.Message, &noID) {
+				printer.E("warning: snapshot ID %v not in repo, ignored", e.ID)
 				continue
 			}
 
@@ -400,7 +403,7 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 		return summary, err
 	}
 
-	if readDataFilter != nil {
+	if readDataFilter != nil && !missingSnapshotError {
 		errChan := make(chan error)
 
 		if err := chkr.SelectPackfiles(ctx, &opts.SnapshotFilter, args, printer); err != nil {
