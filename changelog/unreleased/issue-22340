@@ -1,0 +1,14 @@
+Bugfix: `forget --keep-within-{hourly,daily,weekly,monthly,yearly}` no longer removes future snapshots
+
+The documentation states that duration based options ignore snapshots with a
+timestamp in the future and that these snapshots will not be removed. However,
+`--keep-within-daily` (and the hourly/weekly/monthly/yearly variants) still
+grouped future snapshots into their time bucket: an earlier future snapshot
+on the same future day was removed, and a future snapshot could take the
+bucket slot of a real past snapshot from the same day, causing the past
+snapshot to be removed instead.
+
+Future snapshots are now ignored by these policies, as documented: they are
+never removed and no longer occupy a bucket slot.
+
+https://github.com/restic/restic/issues/22340
