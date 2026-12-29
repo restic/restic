@@ -1,0 +1,15 @@
+Bugfix: Do not follow symlinks that replace restored items during `restore`
+
+On a restore target with a file system that treats different names as equal,
+for example a case-insensitive file system, two items of a snapshot whose
+names only differ in case end up at the same path. If one of them was a
+symlink and the other one a directory or a file, `restore` created the
+symlink in place of the directory or file and then restored the content of
+the directory or the metadata of the file through that symlink. This could
+modify files outside of the restore target.
+
+Restic now reports an error for such a directory or file and no longer
+follows the symlink. All other items are still restored. Restoring to a file
+system that distinguishes these names is not affected.
+
+https://github.com/restic/restic/pull/22346

@@ -1608,3 +1608,248 @@ func TestRestoreSkipsUnorderedNodes(t *testing.T) {
 	}
 	rtest.Equals(t, map[string]struct{}{"/": {}, "/sub": {}}, reported)
 }
+
+// collectUnexpectedSymlinks lets the restorer continue after errors and returns
+// the set of locations for which an unexpected symlink is reported.
+func collectUnexpectedSymlinks(t *testing.T, res *Restorer) map[string]struct{} {
+	reported := map[string]struct{}{}
+	res.Error = func(location string, err error) error {
+		rtest.Assert(t, errors.Is(err, errUnexpectedSymlink), "unexpected error %v", err)
+		reported[filepath.ToSlash(location)] = struct{}{}
+		return nil
+	}
+	return reported
+}
+
+// createOutsideDir creates a directory with a file next to the restore target.
+func createOutsideDir(t *testing.T, base string) (outside, secret string) {
+	outside = filepath.Join(base, "outside")
+	secret = filepath.Join(outside, "secret")
+	rtest.OK(t, os.Mkdir(outside, 0700))
+	rtest.OK(t, os.WriteFile(secret, []byte("secret"), 0600))
+	return outside, secret
+}
+
+// checkOutsideDirUnmodified checks that the restore has not changed the
+// directory created by createOutsideDir.
+func checkOutsideDirUnmodified(t *testing.T, outside, secret string) {
+	entries, err := os.ReadDir(outside)
+	rtest.OK(t, err)
+	rtest.Equals(t, 1, len(entries), "unexpected items in directory outside of the restore target")
+
+	buf, err := os.ReadFile(secret)
+	rtest.OK(t, err)
+	rtest.Equals(t, "secret", string(buf))
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+	for path, mode := range map[string]os.FileMode{outside: 0700, secret: 0600} {
+		fi, err := os.Lstat(path)
+		rtest.OK(t, err)
+		rtest.Equals(t, mode, fi.Mode().Perm(), "wrong mode for "+path)
+	}
+}
+
+func TestRestorerUnexpectedSymlink(t *testing.T) {
+	// If a file system treats the names of two items as equal, then the second
+	// restore pass can replace a directory or file written by the first pass with
+	// a symlink. The test creates that state directly to not depend on the file
+	// system: replace is called once the second pass reaches the given location.
+	var tests = []struct {
+		name string
+		Snapshot
+		Select   func(item string) bool
+		prepare  func(t *testing.T, target, outside string)
+		location string
+		replace  func(t *testing.T, target, outside, secret string)
+	}{
+		{
+			name: "directory",
+			Snapshot: Snapshot{
+				Nodes: map[string]Node{
+					"dir": Dir{
+						Mode: 0777,
+						Nodes: map[string]Node{
+							"link": Symlink{Target: "foo"},
+						},
+					},
+				},
+			},
+			location: "/dir",
+			replace: func(t *testing.T, target, outside, _ string) {
+				rtest.OK(t, os.Remove(filepath.Join(target, "dir")))
+				rtest.OK(t, os.Symlink(outside, filepath.Join(target, "dir")))
+			},
+		},
+		{
+			// The target contains a symlink at the path of a directory that is
+			// not selected for restore. The first pass replaces the symlink
+			// with a directory to restore the selected item in it.
+			name: "replaced symlink",
+			Snapshot: Snapshot{
+				Nodes: map[string]Node{
+					"dir": Dir{
+						Mode: 0777,
+						Nodes: map[string]Node{
+							"link": Symlink{Target: "foo"},
+						},
+					},
+				},
+			},
+			Select: func(item string) bool {
+				return item == "/dir/link"
+			},
+			prepare: func(t *testing.T, target, outside string) {
+				rtest.OK(t, os.Mkdir(target, 0700))
+				rtest.OK(t, os.Symlink(outside, filepath.Join(target, "dir")))
+			},
+			location: "/dir",
+			replace: func(t *testing.T, target, outside, _ string) {
+				rtest.OK(t, os.Remove(filepath.Join(target, "dir")))
+				rtest.OK(t, os.Symlink(outside, filepath.Join(target, "dir")))
+			},
+		},
+		{
+			name: "file",
+			Snapshot: Snapshot{
+				Nodes: map[string]Node{
+					"file": File{Data: "content: file\n", Mode: 0666},
+				},
+			},
+			location: "/file",
+			replace: func(t *testing.T, target, _, secret string) {
+				rtest.OK(t, os.Remove(filepath.Join(target, "file")))
+				rtest.OK(t, os.Symlink(secret, filepath.Join(target, "file")))
+			},
+		},
+		{
+			name: "hardlink",
+			Snapshot: Snapshot{
+				Nodes: map[string]Node{
+					"file":     File{Data: "content: file\n", Mode: 0666, Inode: 42, Links: 2},
+					"hardlink": File{Data: "content: file\n", Mode: 0666, Inode: 42, Links: 2},
+				},
+			},
+			location: "/hardlink",
+			replace: func(t *testing.T, target, _, secret string) {
+				rtest.OK(t, os.Remove(filepath.Join(target, "file")))
+				rtest.OK(t, os.Symlink(secret, filepath.Join(target, "file")))
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			repo := repository.TestRepository(t)
+			sn, _ := saveSnapshot(t, repo, test.Snapshot, noopGetGenericAttributes)
+
+			base := rtest.TempDir(t)
+			target := filepath.Join(base, "target")
+			outside, secret := createOutsideDir(t, base)
+			if test.prepare != nil {
+				test.prepare(t, target, outside)
+			}
+
+			res := NewRestorer(repo, sn, Options{})
+			reported := collectUnexpectedSymlinks(t, res)
+			// the select filter is called once per item in each restore pass
+			visits := 0
+			res.SelectFilter = func(item string, _ bool) (bool, bool) {
+				item = filepath.ToSlash(item)
+				if item == test.location {
+					visits++
+					if visits == 2 {
+						test.replace(t, target, outside, secret)
+					}
+				}
+				return test.Select == nil || test.Select(item), true
+			}
+
+			_, err := res.RestoreTo(t.Context(), target)
+			rtest.OK(t, err)
+			rtest.Equals(t, 2, visits)
+			checkOutsideDirUnmodified(t, outside, secret)
+			rtest.Equals(t, map[string]struct{}{test.location: {}}, reported)
+		})
+	}
+}
+
+func TestRestorerExistingSymlinkedParent(t *testing.T) {
+	// A symlink that exists in the target before the restore is still followed
+	// if only items below the corresponding directory are selected for restore.
+	repo := repository.TestRepository(t)
+	sn, _ := saveSnapshot(t, repo, Snapshot{
+		Nodes: map[string]Node{
+			"dir": Dir{
+				Nodes: map[string]Node{
+					"subdir": Dir{
+						Nodes: map[string]Node{
+							"file": File{Data: "content: file\n"},
+							"link": Symlink{Target: "file"},
+						},
+					},
+				},
+			},
+		},
+	}, noopGetGenericAttributes)
+
+	base := rtest.TempDir(t)
+	target := filepath.Join(base, "target")
+	elsewhere := filepath.Join(base, "elsewhere")
+	rtest.OK(t, os.Mkdir(target, 0700))
+	rtest.OK(t, os.Mkdir(elsewhere, 0700))
+	rtest.OK(t, os.Symlink(elsewhere, filepath.Join(target, "dir")))
+
+	res := NewRestorer(repo, sn, Options{})
+	res.SelectFilter = func(item string, _ bool) (bool, bool) {
+		return strings.HasPrefix(filepath.ToSlash(item), "/dir/subdir/"), true
+	}
+	_, err := res.RestoreTo(t.Context(), target)
+	rtest.OK(t, err)
+
+	buf, err := os.ReadFile(filepath.Join(elsewhere, "subdir", "file"))
+	rtest.OK(t, err)
+	rtest.Equals(t, "content: file\n", string(buf))
+	link, err := os.Readlink(filepath.Join(elsewhere, "subdir", "link"))
+	rtest.OK(t, err)
+	rtest.Equals(t, "file", link)
+}
+
+func TestRestorerEquivalentNames(t *testing.T) {
+	// only run the test if the file system treats the names of different items
+	// as equal, as is the default on macOS and Windows
+	base := rtest.TempDir(t)
+	rtest.OK(t, os.WriteFile(filepath.Join(base, "probe"), nil, 0600))
+	if _, err := os.Lstat(filepath.Join(base, "PROBE")); err != nil {
+		t.Skip("file system is case-sensitive")
+	}
+
+	target := filepath.Join(base, "target")
+	outside, secret := createOutsideDir(t, base)
+
+	repo := repository.TestRepository(t)
+	sn, _ := saveSnapshot(t, repo, Snapshot{
+		Nodes: map[string]Node{
+			// both symlinks are restored after the first pass has created
+			// the directory and the file
+			"DIR": Symlink{Target: outside},
+			"dir": Dir{
+				Mode: 0777,
+				Nodes: map[string]Node{
+					"link": Symlink{Target: "foo"},
+				},
+			},
+			"FILE": Symlink{Target: secret},
+			"file": File{Data: "content: file\n", Mode: 0666},
+		},
+	}, noopGetGenericAttributes)
+
+	res := NewRestorer(repo, sn, Options{})
+	reported := collectUnexpectedSymlinks(t, res)
+	_, err := res.RestoreTo(t.Context(), target)
+	rtest.OK(t, err)
+
+	checkOutsideDirUnmodified(t, outside, secret)
+	rtest.Equals(t, map[string]struct{}{"/dir": {}, "/file": {}}, reported)
+}

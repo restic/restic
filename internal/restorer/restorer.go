@@ -25,6 +25,9 @@ type Restorer struct {
 	opts Options
 
 	fileList map[string]bool
+	// symlinkedDirs maps the target path of a directory that is a symlink
+	// after the first restore pass to the link target of that symlink.
+	symlinkedDirs map[string]string
 
 	Error func(location string, err error) error
 	Warn  func(message string)
@@ -105,6 +108,7 @@ func NewRestorer(repo restic.Repository, sn *data.Snapshot, opts Options) *Resto
 		repo:              repo,
 		opts:              opts,
 		fileList:          make(map[string]bool),
+		symlinkedDirs:     make(map[string]string),
 		Error:             restorerAbortOnAllErrors,
 		SelectFilter:      func(string, bool) (bool, bool) { return true, true },
 		XattrSelectFilter: func(string) bool { return true },
@@ -115,7 +119,11 @@ func NewRestorer(repo restic.Repository, sn *data.Snapshot, opts Options) *Resto
 }
 
 type treeVisitor struct {
-	enterDir  func(node *data.Node, target, location string) error
+	enterDir func(node *data.Node, target, location string) error
+	// checkDir is called before the content of a directory is visited, even if
+	// the directory itself is not selected for restore. The directory and its
+	// content are skipped if an error is returned.
+	checkDir  func(target string) error
 	visitNode func(node *data.Node, target, location string) error
 	// 'entries' contains all files the snapshot contains for this node. This also includes files
 	// ignored by the SelectFilter.
@@ -250,6 +258,15 @@ func (res *Restorer) traverseTreeInner(ctx context.Context, target, location str
 				}
 			}
 
+			if (selectedForRestore || childMayBeSelected) && visitor.checkDir != nil {
+				if err := visitor.checkDir(nodeTarget); err != nil {
+					if err := res.sanitizeError(nodeLocation, err); err != nil {
+						return nil, hasRestored, err
+					}
+					continue
+				}
+			}
+
 			// keep track of restored child status
 			// so metadata of the current directory are restored on leaveDir
 			childHasRestored := false
@@ -321,6 +338,10 @@ func (res *Restorer) restoreNodeMetadataTo(node *data.Node, target, location str
 }
 
 func (res *Restorer) restoreHardlinkAt(node *data.Node, target, path, location string) error {
+	// target is the file that the first pass has written
+	if err := res.rejectSymlink(target); err != nil {
+		return err
+	}
 	if !res.opts.DryRun {
 		if err := fs.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return errors.Wrap(err, "RemoveCreateHardlink")
@@ -355,6 +376,56 @@ func (res *Restorer) ensureDir(target string) error {
 	// create parent dir with default permissions
 	// second pass #leaveDir restores dir metadata after visiting/restoring all children
 	return fs.MkdirAll(target, 0700)
+}
+
+// errUnexpectedSymlink is returned by the second restore pass for a symlink at
+// the path of a directory or file that was processed by the first pass.
+var errUnexpectedSymlink = errors.New("refusing to follow unexpected symlink")
+
+// rememberSymlinkedDir is used by the first restore pass. That pass follows a
+// symlink at the path of a directory which is not restored itself. Remember
+// the symlink to let the second pass tell it apart from a symlink that was
+// created in the meantime.
+func (res *Restorer) rememberSymlinkedDir(target string) error {
+	if res.opts.DryRun {
+		return nil
+	}
+
+	fi, err := fs.Lstat(target)
+	if err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		if linkTarget, err := fs.Readlink(target); err == nil {
+			res.symlinkedDirs[target] = linkTarget
+		}
+	}
+	return nil
+}
+
+// verifyDir is used by the second restore pass. It returns an error if target
+// is a symlink that the first pass has not seen.
+func (res *Restorer) verifyDir(target string) error {
+	if expected, ok := res.symlinkedDirs[target]; ok {
+		if linkTarget, err := fs.Readlink(target); err == nil && linkTarget == expected {
+			return nil
+		}
+	}
+	return res.rejectSymlink(target)
+}
+
+// rejectSymlink returns an error if target is a symlink. On a file system that
+// treats the names of two items as equal, for example by ignoring case, the
+// second restore pass can replace a directory or file written for one of the
+// items with a symlink restored for the other one. Later steps must not follow
+// such a symlink.
+func (res *Restorer) rejectSymlink(target string) error {
+	if res.opts.DryRun {
+		return nil
+	}
+
+	fi, err := fs.Lstat(target)
+	if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w %q, the file system may treat the names of different items as equal", errUnexpectedSymlink, target)
 }
 
 // RestoreTo creates the directories and files in the snapshot below dst.
@@ -397,6 +468,8 @@ func (res *Restorer) RestoreTo(ctx context.Context, dst string) (uint64, error) 
 			}
 			return res.ensureDir(target)
 		},
+
+		checkDir: res.rememberSymlinkedDir,
 
 		visitNode: func(node *data.Node, target, location string) error {
 			debug.Log("first pass, visitNode: mkdir %q, leaveDir on second pass should restore metadata", location)
@@ -454,10 +527,19 @@ func (res *Restorer) RestoreTo(ctx context.Context, dst string) (uint64, error) 
 		}
 	}
 
+	// only keep symlinks that the first pass has left in place
+	for target, expected := range res.symlinkedDirs {
+		if linkTarget, err := fs.Readlink(target); err != nil || linkTarget != expected {
+			delete(res.symlinkedDirs, target)
+		}
+	}
+
 	debug.Log("second pass for %q", dst)
 
 	// second tree pass: restore special files and filesystem metadata
 	err = res.traverseTree(ctx, dst, *res.sn.Tree, treeVisitor{
+		checkDir: res.verifyDir,
+
 		visitNode: func(node *data.Node, target, location string) error {
 			debug.Log("second pass, visitNode: restore node %q", location)
 			if node.Type != data.NodeTypeFile {
@@ -475,6 +557,9 @@ func (res *Restorer) RestoreTo(ctx context.Context, dst string) (uint64, error) 
 			}
 
 			if _, ok := res.hasRestoredFile(location); ok {
+				if err := res.rejectSymlink(target); err != nil {
+					return err
+				}
 				return res.restoreNodeMetadataTo(node, target, location)
 			}
 			// don't touch skipped files
