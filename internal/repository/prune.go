@@ -150,6 +150,10 @@ func PlanPrune(ctx context.Context, opts PruneOptions, repo *Repository, getUsed
 			if plan.removePacks.Has(packID) || plan.repackPacks.Has(packID) {
 				continue
 			}
+			if plan.ignorePacks.Has(packID) {
+				// the pack is missing and therefore does not contain the blob
+				continue
+			}
 			keepBlobs.Delete(blob.Handle())
 		}
 	} else {

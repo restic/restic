@@ -1,0 +1,13 @@
+Bugfix: Keep needed data in `prune` when the index lists missing pack files
+
+If the repository index referenced pack files that no longer existed and that
+`prune` considered unneeded, `prune` still counted their index entries as
+existing copies while repacking other pack files. Data that was in use and
+only stored in a repacked pack file was then not copied, which resulted in
+data loss. This happened, for example, after an old index file was added to
+the repository again.
+
+`prune` now ignores index entries of missing pack files when it decides which
+data to keep while repacking.
+
+https://github.com/restic/restic/pull/22347

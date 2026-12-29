@@ -4,9 +4,11 @@ import (
 	"context"
 	"math"
 	"math/rand"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/restic/restic/internal/backend"
 	"github.com/restic/restic/internal/restic"
 	rtest "github.com/restic/restic/internal/test"
 )
@@ -88,4 +90,101 @@ func TestPruneMaxUnusedDuplicate(t *testing.T) {
 	rtest.Equals(t, rsize.Repackrm/blobSize, uint64(2))
 	rtest.Equals(t, rsize.Unref, uint64(0))
 	rtest.Equals(t, rsize.Uncompressed, uint64(0))
+}
+
+// saveBlobsInPacks stores each list of blobs in a separate pack file and
+// returns the IDs of these pack files.
+func saveBlobsInPacks(t *testing.T, repo *Repository, packBlobs [][][]byte) restic.IDs {
+	// ensure blobs are assembled into packs as expected
+	repo.packerCount = 1
+
+	var packs restic.IDs
+	for _, blobs := range packBlobs {
+		rtest.OK(t, repo.WithBlobUploader(context.TODO(), func(ctx context.Context, uploader restic.BlobSaverWithAsync) error {
+			for _, blob := range blobs {
+				_, _, _, err := uploader.SaveBlob(ctx, restic.DataBlob, blob, restic.ID{}, true)
+				rtest.OK(t, err)
+			}
+			return nil
+		}))
+		for pb := range repo.ListBlobs() {
+			if !slices.Contains(packs, pb.PackID()) {
+				packs = append(packs, pb.PackID())
+			}
+		}
+	}
+	rtest.Equals(t, len(packBlobs), len(packs))
+	return packs
+}
+
+func randomBlobs(random *rand.Rand, count int) ([][]byte, []restic.BlobHandle) {
+	bufs := [][]byte{}
+	handles := []restic.BlobHandle{}
+	for range count {
+		buf := make([]byte, 100*1024)
+		random.Read(buf)
+		bufs = append(bufs, buf)
+		handles = append(handles, restic.BlobHandle{Type: restic.DataBlob, ID: restic.Hash(buf)})
+	}
+	return bufs, handles
+}
+
+func listBlobHandles(repo *Repository) restic.BlobSet {
+	blobs := restic.NewBlobSet()
+	for pb := range repo.ListBlobs() {
+		blobs.Insert(pb.Handle())
+	}
+	return blobs
+}
+
+// TestPruneRepackMissingDuplicate checks that prune does not drop a used blob from a
+// repacked pack if the index lists another copy in a pack file that does not exist.
+//
+// Create a repository containing blobs a to d that are stored in packs as follows:
+// - a, b, c
+// - a, d
+// Blobs a and b are used. The second pack file is missing, but still listed in the index.
+// It is not needed as the first pack contains another used blob and is thus selected
+// to keep blob a.
+func TestPruneRepackMissingDuplicate(t *testing.T) {
+	seed := time.Now().UnixNano()
+	random := rand.New(rand.NewSource(seed))
+	t.Logf("rand initialized with seed %d", seed)
+
+	repo, _, be := TestRepositoryWithVersion(t, 0)
+	bufs, blobs := randomBlobs(random, 4)
+	packs := saveBlobsInPacks(t, repo, [][][]byte{
+		{bufs[0], bufs[1], bufs[2]},
+		{bufs[0], bufs[3]},
+	})
+	repackPack, missingPack := packs[0], packs[1]
+	keep := restic.NewBlobSet(blobs[0], blobs[1])
+
+	rtest.OK(t, be.Remove(context.TODO(), backend.Handle{Type: backend.PackFile, Name: missingPack.String()}))
+
+	opts := PruneOptions{
+		MaxRepackBytes: math.MaxUint64,
+		MaxUnusedBytes: func(used uint64) (unused uint64) { return 0 },
+	}
+	plan, err := PlanPrune(context.TODO(), opts, repo, func(ctx context.Context, repo restic.Repository, usedBlobs restic.FindBlobSet) error {
+		for blob := range keep {
+			usedBlobs.Insert(blob)
+		}
+		return nil
+	}, restic.NewNoopPrinter())
+	rtest.OK(t, err)
+	rtest.Equals(t, restic.NewIDSet(repackPack), plan.repackPacks)
+	rtest.Equals(t, restic.NewIDSet(missingPack), plan.ignorePacks)
+
+	rtest.OK(t, plan.Execute(context.TODO(), restic.NewNoopPrinter()))
+
+	repo = TestOpenBackend(t, be)
+	rtest.OK(t, repo.LoadIndex(context.TODO(), restic.NoopTerminalCounterFactory))
+	TestCheckRepo(t, repo)
+	rtest.Assert(t, listBlobHandles(repo).Equals(keep), "unexpected blobs, wanted %v got %v", keep, listBlobHandles(repo))
+	for i, blob := range blobs[:2] {
+		buf, err := repo.LoadBlob(context.TODO(), blob, nil)
+		rtest.OK(t, err)
+		rtest.Equals(t, bufs[i], buf)
+	}
 }
