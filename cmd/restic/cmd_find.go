@@ -403,146 +403,6 @@ func (f *Finder) indexPacksToBlobs(ctx context.Context, packIDs map[string]struc
 	return packIDs, nil
 }
 
-func runFind(ctx context.Context, opts FindOptions, gopts global.Options, args []string, term ui.Terminal) error {
-	if len(args) == 0 {
-		return errors.Fatal("wrong number of arguments")
-	}
-
-	printer := progress.NewTerminalPrinter(gopts.JSON, gopts.Verbosity, term)
-
-	var err error
-	pat := findPattern{pattern: args}
-	if opts.CaseInsensitive {
-		for i := range pat.pattern {
-			pat.pattern[i] = strings.ToLower(pat.pattern[i])
-		}
-		pat.ignoreCase = true
-	}
-
-	if opts.Oldest != "" {
-		if pat.oldest, err = ui.ParseTime(opts.Oldest); err != nil {
-			return err
-		}
-	}
-
-	if opts.Newest != "" {
-		if pat.newest, err = ui.ParseTime(opts.Newest); err != nil {
-			return err
-		}
-	}
-
-	if !pat.newest.IsZero() && !pat.oldest.IsZero() && pat.oldest.After(pat.newest) {
-		return errors.Fatal("--oldest must specify a time before --newest")
-	}
-
-	// Check at most only one kind of IDs is provided: we can't mix types
-	if (opts.BlobID && opts.TreeID) ||
-		(opts.BlobID && opts.PackID) ||
-		(opts.TreeID && opts.PackID) {
-		return errors.Fatal("cannot have several ID types")
-	}
-
-	hexString := regexp.MustCompile(`^[0-9a-fA-F]+$`)
-	searchForIDs := false
-	if opts.BlobID || opts.TreeID || opts.PackID {
-		searchForIDs = true
-		// quickly weed out any wrong IDs before we open the repository
-		for _, id := range args {
-			_, err := restic.ParseID(id)
-			if err != nil && (len(id) != 8 || hexString.FindString(id) != id) {
-				return errors.Fatalf("unable to parse ID %q", id)
-			}
-		}
-	}
-
-	ctx, repo, unlock, err := openWithReadLock(ctx, gopts, gopts.NoLock, printer)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-
-	snapshotLister, err := restic.MemorizeList(ctx, repo, restic.SnapshotFile)
-	if err != nil {
-		return err
-	}
-	if err = repo.LoadIndex(ctx, printer); err != nil {
-		return err
-	}
-
-	f := &Finder{
-		repo:    repo,
-		pat:     pat,
-		out:     statefulOutput{ListLong: opts.ListLong, HumanReadable: opts.HumanReadable, JSON: gopts.JSON, printer: printer, stdout: term.OutputRaw()},
-		printer: printer,
-		blobIDs: make(map[string]struct{}),
-		treeIDs: make(map[string]struct{}),
-	}
-
-	if searchForIDs {
-		for _, pat := range args {
-			switch {
-			case opts.BlobID:
-				f.blobIDs[pat] = struct{}{}
-			case opts.TreeID:
-				f.treeIDs[pat] = struct{}{}
-			case opts.PackID:
-				// packsToBlobs() deposits the restic.ID(s) for these packfiles in
-				// f.treeIDs and/or f.blobIDs
-				err := f.packsToBlobs(ctx, f.pat.pattern)
-				if err != nil {
-					return err
-				}
-			}
-		}
-	}
-
-	var filteredSnapshots []*data.Snapshot
-	var treeRoots restic.IDs
-	err = opts.SnapshotFilter.FindAll(ctx, snapshotLister, repo, opts.Snapshots, func(_ string, sn *data.Snapshot, err error) error {
-		if err != nil {
-			return err
-		}
-		filteredSnapshots = append(filteredSnapshots, sn)
-		treeRoots = append(treeRoots, *sn.Tree)
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-
-	// stream all selected snapshots and build directory names from it
-	parentToChild, err := streamTrees(ctx, repo, treeRoots)
-	if err != nil {
-		return err
-	}
-	directoryNames := buildDirectoryTree(filteredSnapshots, parentToChild, opts.Reverse, opts.PreserveEmptyDir)
-
-	// action 1 - check for --tree
-	if len(f.treeIDs) > 0 {
-		err := f.printSelectedTrees(directoryNames, opts)
-		if err != nil {
-			return err
-		}
-	}
-
-	// action 2 - check for --blob
-	if len(f.blobIDs) > 0 {
-		err := f.printSelectedBlobs(ctx, treeRoots, directoryNames, opts)
-		if err != nil {
-			return err
-		}
-	}
-
-	// action 3 - always check for patterns
-	err = f.printPatterns(ctx, treeRoots, directoryNames, opts)
-	if err != nil {
-		return err
-	}
-
-	f.out.Finish()
-	return nil
-}
-
 type DirectoryInfo struct {
 	pathname string
 	sn       *data.Snapshot
@@ -661,11 +521,6 @@ func streamTrees(ctx context.Context, repo restic.Repository, treeRoots []restic
 	})
 
 	return parentToChild, err
-}
-
-func has(set map[string]struct{}, key string) bool {
-	_, ok := set[key]
-	return ok
 }
 
 // streamBlobs finds the data blobs for selected blobs (--blob))
@@ -935,6 +790,7 @@ func (f *Finder) printPatterns(
 
 	return nil
 }
+
 func runFind(ctx context.Context, opts FindOptions, gopts global.Options, args []string, term ui.Terminal) error {
 	if len(args) == 0 {
 		return errors.Fatal("wrong number of arguments")
