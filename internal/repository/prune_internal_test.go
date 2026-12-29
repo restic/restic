@@ -215,19 +215,21 @@ func TestPruneVerifyDuplicates(t *testing.T) {
 			name         string
 			damageKept   bool
 			damageRemove bool
+			dryRun       bool
 		}{
 			{name: "valid"},
 			{name: "damaged-kept-pack", damageKept: true},
 			{name: "damaged-removed-pack", damageRemove: true},
+			{name: "damaged-kept-pack-dry-run", damageKept: true, dryRun: true},
 		} {
 			t.Run(test.name, func(t *testing.T) {
-				testPruneVerifyDuplicates(t, version, test.damageKept, test.damageRemove)
+				testPruneVerifyDuplicates(t, version, test.damageKept, test.damageRemove, test.dryRun)
 			})
 		}
 	})
 }
 
-func testPruneVerifyDuplicates(t *testing.T, version uint, damageKept bool, damageRemove bool) {
+func testPruneVerifyDuplicates(t *testing.T, version uint, damageKept bool, damageRemove bool, dryRun bool) {
 	seed := time.Now().UnixNano()
 	random := rand.New(rand.NewSource(seed))
 	t.Logf("rand initialized with seed %d", seed)
@@ -261,6 +263,7 @@ func testPruneVerifyDuplicates(t *testing.T, version uint, damageKept bool, dama
 	}
 
 	opts := PruneOptions{
+		DryRun:         dryRun,
 		MaxRepackBytes: math.MaxUint64,
 		MaxUnusedBytes: func(used uint64) (unused uint64) { return 0 },
 	}
@@ -273,16 +276,23 @@ func testPruneVerifyDuplicates(t *testing.T, version uint, damageKept bool, dama
 	rtest.OK(t, err)
 	rtest.Equals(t, restic.NewIDSet(removePack), plan.removePacks)
 	rtest.Equals(t, restic.NewIDSet(keepPack), plan.verifyPacks)
+	rtest.Equals(t, uint(1), plan.Stats().Packs.Verify)
+	rtest.Assert(t, plan.Stats().Size.Verify > uint64(len(bufs[0])), "unexpected size of packs to verify: %v", plan.Stats().Size.Verify)
 
 	err = plan.Execute(context.TODO(), restic.NewNoopPrinter())
 	remainingPacks := listPackFiles(t, be)
 
 	repo = TestOpenBackend(t, be)
 	rtest.OK(t, repo.LoadIndex(context.TODO(), restic.NoopTerminalCounterFactory))
-	if damageKept {
+	switch {
+	case dryRun:
+		// the packs to verify are only reported
+		rtest.OK(t, err)
+		rtest.Equals(t, restic.NewIDSet(removePack, keepPack), remainingPacks)
+	case damageKept:
 		rtest.Assert(t, errors.Is(err, ErrDuplicateVerification), "expected prune to refuse to remove the valid copy, got %v", err)
 		rtest.Equals(t, restic.NewIDSet(removePack, keepPack), remainingPacks)
-	} else {
+	default:
 		rtest.OK(t, err)
 		rtest.Equals(t, restic.NewIDSet(keepPack), remainingPacks)
 		TestCheckRepo(t, repo)

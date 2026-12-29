@@ -2,8 +2,8 @@ Bugfix: Verify kept copies of duplicate data in `prune`
 
 When the repository index listed the same data in more than one pack file,
 `prune` kept one copy and removed the others based on the index alone. If
-the pack file that was supposed to keep the data was missing, damaged or did
-not contain that data, then `prune` removed the intact copies, which resulted
+the pack file that was supposed to keep the data was damaged or did not
+contain that data, then `prune` removed the intact copies, which resulted
 in data loss. `check` without `--read-data` did not report damaged pack files
 of this kind.
 
@@ -11,8 +11,7 @@ Restic now reads the pack files that keep the remaining copy and verifies
 their content before `prune` removes or repacks anything. If the verification
 fails, `prune` stops without removing any pack files and refers to
 `check --read-data`. The additional download only happens for repositories
-that contain duplicate data. In addition, `prune` no longer treats an index
-entry for a missing pack file as a copy when it decides which data to keep
-while repacking.
+that contain duplicate data. The statistics of `prune` list these pack files
+as `to verify`; `prune --dry-run` reports them, but does not read them.
 
 https://github.com/restic/restic/pull/22358

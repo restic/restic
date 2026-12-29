@@ -462,6 +462,14 @@ To understand the custom options, this section first explains how the pruning pr
    Note that for repacking, restic must download the file from the repository
    storage and re-upload the needed data in the repository. This can be very
    time-consuming for remote repositories.
+
+   If the repository contains several copies of data that is still in use,
+   ``prune`` keeps one copy and removes the others. Before it removes or
+   repacks anything, ``prune`` downloads the files that keep the remaining
+   copy and verifies their content. If this fails, ``prune`` stops without
+   removing anything; run ``restic check --read-data`` in this case. The
+   statistics list these files as ``to verify``. With ``--dry-run`` the
+   files are listed, but not verified.
 4. After deciding what to do, ``prune`` will actually perform the repack, modify
    the index according to the changes and delete the obsolete files.
 

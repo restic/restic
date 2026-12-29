@@ -268,6 +268,9 @@ func printPruneStats(printer restic.Printer, stats repository.PruneStats) error 
 	printer.P("remaining:    %10d blobs / %s", stats.Blobs.Remain, ui.FormatBytes(stats.Size.Remain))
 	printer.P("unused size after prune: %s (%s of remaining size)",
 		ui.FormatBytes(stats.Size.RemainUnused), ui.FormatPercent(stats.Size.RemainUnused, stats.Size.Remain))
+	if stats.Packs.Verify > 0 {
+		printer.P("to verify:    %10d packs / %s", stats.Packs.Verify, ui.FormatBytes(stats.Size.Verify))
+	}
 	printer.P("")
 	printer.V("totally used packs: %10d", stats.Packs.Used)
 	printer.V("partly used packs:  %10d", stats.Packs.PartlyUsed)

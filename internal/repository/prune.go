@@ -60,6 +60,7 @@ type PruneStats struct {
 		RemoveTotal  uint64 `json:"remove_total"`
 		Remain       uint64 `json:"remaining"`
 		RemainUnused uint64 `json:"remaining_unused"`
+		Verify       uint64 `json:"verify"`
 	} `json:"bytes"`
 	Packs struct {
 		Used        uint `json:"used"`
@@ -71,6 +72,7 @@ type PruneStats struct {
 		Repack      uint `json:"repack"`
 		Remove      uint `json:"remove"`
 		RemoveTotal uint `json:"remove_total"`
+		Verify      uint `json:"verify"`
 	} `json:"packfiles"`
 }
 
@@ -147,6 +149,16 @@ func PlanPrune(ctx context.Context, opts PruneOptions, repo *Repository, getUsed
 		plan.verifyPacks, err = packsToVerify(ctx, repo, keepBlobs, &plan)
 		if err != nil {
 			return nil, err
+		}
+	}
+	if len(plan.verifyPacks) != 0 {
+		packSize, err := pack.Size(ctx, repo.ListBlobs(), false)
+		if err != nil {
+			return nil, err
+		}
+		stats.Packs.Verify = uint(len(plan.verifyPacks))
+		for id := range plan.verifyPacks {
+			stats.Size.Verify += uint64(packSize[id])
 		}
 	}
 
@@ -701,6 +713,11 @@ func (plan *PrunePlan) Execute(ctx context.Context, printer restic.Printer) erro
 		}
 		printer.V("Would have repacked and removed the following packs:\n%v\n\n", plan.repackPacks)
 		printer.V("Would have removed the following no longer used packs:\n%v\n\n", plan.removePacks)
+		if len(plan.verifyPacks) > 0 {
+			printer.V("Would have verified the following packs first:\n%v\n\n", plan.verifyPacks)
+			printer.P("Before removing or repacking anything, prune reads %d packs that keep the remaining copy of duplicate blobs.\n"+
+				"If their content cannot be verified, prune stops and removes nothing. This check is skipped by --dry-run.\n\n", len(plan.verifyPacks))
+		}
 		// Always quit here if DryRun was set!
 		return nil
 	}
