@@ -8,9 +8,10 @@ What does this PR change? What problem does it solve?
 -----------------------------------------------------
 
 <!--
-Describe the changes and their purpose here in as much detail as needed.
-Aim for a concise description without loosing important details.
-Do not list verification steps that are also covered by our CI.
+Explain the problem or use case the changes solve, in short and concise terms
+that makes it easy for a reviewer to digest the information. Make sure to include
+important details without being too verbose. Do not list verification steps that
+are also covered by our CI.
 -->
 
 <!--
