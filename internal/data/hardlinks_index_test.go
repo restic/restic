@@ -2,32 +2,102 @@ package data_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/restic/restic/internal/data"
+	"github.com/restic/restic/internal/restic"
 	rtest "github.com/restic/restic/internal/test"
 )
 
+func testHardlinkNode(name string, inode, device uint64, ctime time.Time) *data.Node {
+	return &data.Node{
+		Name:       name,
+		Type:       data.NodeTypeFile,
+		Mode:       0644,
+		ModTime:    ctime,
+		ChangeTime: ctime,
+		Inode:      inode,
+		DeviceID:   device,
+		Links:      2,
+	}
+}
+
 // TestHardLinks contains various tests for HardlinkIndex.
 func TestHardLinks(t *testing.T) {
+	ctime := time.Now()
 
 	idx := data.NewHardlinkIndex[string]()
 
-	idx.Add(1, 2, "inode1-file1-on-device2")
-	idx.Add(2, 3, "inode2-file2-on-device3")
+	idx.Add(testHardlinkNode("file1", 1, 2, ctime), "inode1-file1-on-device2")
+	idx.Add(testHardlinkNode("file2", 2, 3, ctime), "inode2-file2-on-device3")
 
-	sresult := idx.Value(1, 2)
-	rtest.Equals(t, sresult, "inode1-file1-on-device2")
+	value, equal := idx.LookupEqual(testHardlinkNode("file1", 1, 2, ctime))
+	rtest.Equals(t, equal, true)
+	rtest.Equals(t, value, "inode1-file1-on-device2")
 
-	sresult = idx.Value(2, 3)
-	rtest.Equals(t, sresult, "inode2-file2-on-device3")
+	value, equal = idx.LookupEqual(testHardlinkNode("file2", 2, 3, ctime))
+	rtest.Equals(t, equal, true)
+	rtest.Equals(t, value, "inode2-file2-on-device3")
 
-	bresult := idx.Has(1, 2)
-	rtest.Equals(t, bresult, true)
+	// same inode and device, but a different ctime is a different key
+	_, equal = idx.LookupEqual(testHardlinkNode("file1", 1, 2, ctime.Add(time.Second)))
+	rtest.Equals(t, equal, false)
 
-	bresult = idx.Has(1, 3)
-	rtest.Equals(t, bresult, false)
+	_, equal = idx.LookupEqual(testHardlinkNode("file1", 1, 3, ctime))
+	rtest.Equals(t, equal, false)
+}
 
-	idx.Remove(1, 2)
-	bresult = idx.Has(1, 2)
-	rtest.Equals(t, bresult, false)
+func TestHardlinkIndexInodeZero(t *testing.T) {
+	idx := data.NewHardlinkIndex[string]()
+	node := testHardlinkNode("file", 0, 2, time.Now())
+	idx.Add(node, "value")
+	_, equal := idx.LookupEqual(node)
+	rtest.Equals(t, equal, false)
+}
+
+func TestHardlinkIndexAddKeepsFirstNode(t *testing.T) {
+	ctime := time.Now()
+	idx := data.NewHardlinkIndex[string]()
+	idx.Add(testHardlinkNode("file1", 1, 2, ctime), "first")
+	other := testHardlinkNode("file2", 1, 2, ctime)
+	other.Mode = 0600
+	idx.Add(other, "second")
+	value, equal := idx.LookupEqual(testHardlinkNode("file1", 1, 2, ctime))
+	rtest.Equals(t, equal, true)
+	rtest.Equals(t, value, "first")
+}
+
+func TestHardlinkIndexLookupEqual(t *testing.T) {
+	ctime := time.Now()
+	idx := data.NewHardlinkIndex[string]()
+	idx.Add(testHardlinkNode("file1", 1, 2, ctime), "location")
+
+	// different name and atime are masked
+	other := testHardlinkNode("file2", 1, 2, ctime)
+	other.AccessTime = ctime.Add(time.Hour)
+	value, equal := idx.LookupEqual(other)
+	rtest.Equals(t, equal, true)
+	rtest.Equals(t, value, "location")
+
+	other = testHardlinkNode("file2", 1, 2, ctime)
+	other.Mode = 0600
+	_, equal = idx.LookupEqual(other)
+	rtest.Equals(t, equal, false)
+
+	other = testHardlinkNode("file2", 1, 2, ctime)
+	other.UID = 1000
+	_, equal = idx.LookupEqual(other)
+	rtest.Equals(t, equal, false)
+
+	other = testHardlinkNode("file2", 1, 2, ctime)
+	other.Content = []restic.ID{{1}}
+	_, equal = idx.LookupEqual(other)
+	rtest.Equals(t, equal, false)
+
+	// a different ctime is a different key
+	_, equal = idx.LookupEqual(testHardlinkNode("file2", 1, 2, ctime.Add(time.Second)))
+	rtest.Equals(t, equal, false)
+
+	_, equal = idx.LookupEqual(testHardlinkNode("file3", 3, 4, ctime))
+	rtest.Equals(t, equal, false)
 }

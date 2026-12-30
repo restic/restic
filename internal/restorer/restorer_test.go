@@ -39,6 +39,7 @@ type File struct {
 	Inode      uint64
 	Mode       os.FileMode
 	ModTime    time.Time
+	Ctime      time.Time
 	attributes *FileAttributes
 }
 
@@ -110,6 +111,7 @@ func saveDir(t testing.TB, repo restic.BlobSaver, nodes map[string]Node, inode u
 				Type:              data.NodeTypeFile,
 				Mode:              mode,
 				ModTime:           node.ModTime,
+				ChangeTime:        node.Ctime,
 				Name:              name,
 				UID:               uint32(os.Getuid()),
 				GID:               uint32(os.Getgid()),
@@ -784,6 +786,19 @@ func normalizeFileMode(mode os.FileMode) os.FileMode {
 	return mode
 }
 
+// restoredFileMode returns the permission bits os.Stat reports for a file
+// restored with the given snapshot mode. On Windows only the owner-writable
+// bit is observable: writable files report 0666, read-only files 0444.
+func restoredFileMode(mode os.FileMode) os.FileMode {
+	if runtime.GOOS == "windows" {
+		if mode&0200 != 0 {
+			return 0666
+		}
+		return 0444
+	}
+	return mode
+}
+
 func checkConsistentInfo(t testing.TB, file string, fi os.FileInfo, modtime time.Time, mode os.FileMode) {
 	if fi.Mode() != mode {
 		t.Errorf("checking %q, Mode() returned wrong value, want 0%o, got 0%o", file, mode, fi.Mode())
@@ -1354,6 +1369,87 @@ func TestRestorerHardlinkSingleLinkSameInode(t *testing.T) {
 
 			rtest.Assert(t, os.SameFile(fi1, fi2), "%v and %v are not hardlinked", test.linked[0], test.linked[1])
 			rtest.Assert(t, !os.SameFile(fi1, fiSingle), "%v is a hardlink to %v", test.single, test.linked[0])
+		})
+	}
+}
+
+// Files sharing inode, device ID and ctime but differing in content or
+// metadata must be restored as separate files (inode reuse during backup),
+// even if their link count is greater than one.
+func TestRestorerHardlinkInodeReuse(t *testing.T) {
+	ctime := time.Now()
+	const dataA = "content: a\n"
+	const dataB = "content: b\n"
+
+	tests := []struct {
+		name       string
+		nodes      map[string]Node
+		hardlinked bool
+		contents   map[string]string
+		modes      map[string]os.FileMode
+	}{
+		{
+			name: "identical nodes",
+			nodes: map[string]Node{
+				"a": File{Data: dataA, Inode: 42, Links: 2, Ctime: ctime},
+				"b": File{Data: dataA, Inode: 42, Links: 2, Ctime: ctime},
+			},
+			hardlinked: true,
+			contents:   map[string]string{"a": dataA, "b": dataA},
+		},
+		{
+			name: "different content",
+			nodes: map[string]Node{
+				"a": File{Data: dataA, Inode: 42, Links: 2, Ctime: ctime},
+				"b": File{Data: dataB, Inode: 42, Links: 2, Ctime: ctime},
+			},
+			contents: map[string]string{"a": dataA, "b": dataB},
+		},
+		{
+			name: "different mode",
+			nodes: map[string]Node{
+				"a": File{Data: dataA, Inode: 42, Links: 2, Ctime: ctime, Mode: 0644},
+				"b": File{Data: dataA, Inode: 42, Links: 2, Ctime: ctime, Mode: 0444},
+			},
+			contents: map[string]string{"a": dataA, "b": dataA},
+			modes:    map[string]os.FileMode{"a": 0644, "b": 0444},
+		},
+		{
+			name: "different ctime",
+			nodes: map[string]Node{
+				"a": File{Data: dataA, Inode: 42, Links: 2, Ctime: ctime},
+				"b": File{Data: dataA, Inode: 42, Links: 2, Ctime: ctime.Add(time.Second)},
+			},
+			contents: map[string]string{"a": dataA, "b": dataA},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			repo := repository.TestRepository(t)
+			sn, _ := saveSnapshot(t, repo, Snapshot{Nodes: test.nodes}, noopGetGenericAttributes)
+
+			tempdir := rtest.TempDir(t)
+			res := NewRestorer(repo, sn, Options{})
+			_, err := res.RestoreTo(t.Context(), tempdir)
+			rtest.OK(t, err)
+
+			for name, want := range test.contents {
+				buf, err := os.ReadFile(filepath.Join(tempdir, name))
+				rtest.OK(t, err)
+				rtest.Equals(t, want, string(buf), "wrong content for "+name)
+			}
+			for name, want := range test.modes {
+				fi, err := os.Stat(filepath.Join(tempdir, name))
+				rtest.OK(t, err)
+				rtest.Equals(t, restoredFileMode(want), fi.Mode().Perm(), "wrong mode for "+name)
+			}
+
+			fiA, err := os.Stat(filepath.Join(tempdir, "a"))
+			rtest.OK(t, err)
+			fiB, err := os.Stat(filepath.Join(tempdir, "b"))
+			rtest.OK(t, err)
+			rtest.Equals(t, test.hardlinked, os.SameFile(fiA, fiB), "hardlink mismatch")
 		})
 	}
 }
