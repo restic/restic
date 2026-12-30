@@ -8,11 +8,14 @@ What does this PR change? What problem does it solve?
 -----------------------------------------------------
 
 <!--
-Describe the changes and their purpose here in as much detail as needed.
+Explain the problem or use case the changes solve, in short and concise terms
+that makes it easy for a reviewer to digest the information. Make sure to include
+important details without being too verbose. Do not list verification steps that
+are also covered by our CI.
 -->
 
 <!--
-AI Usage: name AI tools used (name and purpose), if any.
+AI Usage: name AI tools used (name and purpose), if any. Be explicit about human involvement and verification.
 -->
 
 Was the change previously discussed in an issue or on the forum?

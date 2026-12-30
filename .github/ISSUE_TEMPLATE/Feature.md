@@ -38,7 +38,7 @@ Please describe the feature you'd like us to add here.
 -->
 
 <!--
-AI Usage: name AI tools used (name and purpose), if any.
+AI Usage: name AI tools used (name and purpose), if any. Be explicit about human involvement and verification.
 -->
 
 

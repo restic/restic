@@ -4,7 +4,7 @@ AI Usage Policy
 The restic project allows the responsible usage of AI tools based on the following guidelines:
 
 - **Disclose AI usage**: Disclose usage of AI tools in issues and pull requests. Name the tools and
-  what they were used for.
+  what they were used for. Be explicit about human involvement and verification.
 - **Responsibility**: Commits must neither include a commit trailer for the AI tool nor list it as a
   co-author. You are fully responsible for your contribution.
 - **Mandatory human oversight**: You have to fully review, understand and clean up the AI
