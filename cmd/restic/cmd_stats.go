@@ -307,7 +307,7 @@ func statsWalkTree(repo restic.Loader, opts StatsOptions, stats *statsContainer,
 				stats.TotalSize += node.Size
 			} else {
 				// if hardlinks are present only count each deviceID+inode once
-				if !hardLinkIndex.Has(node.Inode, node.DeviceID) || node.Inode == 0 {
+				if !hardLinkIndex.Has(node.Inode, node.DeviceID) {
 					hardLinkIndex.Add(node.Inode, node.DeviceID, struct{}{})
 					stats.TotalSize += node.Size
 				}

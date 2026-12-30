@@ -33,6 +33,11 @@ func (idx *HardlinkIndex[T]) Has(inode uint64, device uint64) bool {
 
 // Add adds a link to the index.
 func (idx *HardlinkIndex[T]) Add(inode uint64, device uint64, value T) {
+	if inode == 0 {
+		// inode 0 is used as invalid value and thus must not be added to the hardlink index
+		return
+	}
+
 	idx.m.Lock()
 	defer idx.m.Unlock()
 	_, ok := idx.index[hardlinkKey{inode, device}]
