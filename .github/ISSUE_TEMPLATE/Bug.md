@@ -51,7 +51,7 @@ for ways to collect debug information if necessary.
 -->
 
 <!--
-AI Usage: name AI tools used (name and purpose), if any.
+AI Usage: name AI tools used (name and purpose), if any. Be explicit about human involvement and verification.
 -->
 
 

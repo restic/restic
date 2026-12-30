@@ -12,7 +12,7 @@ Describe the changes and their purpose here in as much detail as needed.
 -->
 
 <!--
-AI Usage: name AI tools used (name and purpose), if any.
+AI Usage: name AI tools used (name and purpose), if any. Be explicit about human involvement and verification.
 -->
 
 Was the change previously discussed in an issue or on the forum?
