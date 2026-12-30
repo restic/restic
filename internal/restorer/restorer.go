@@ -378,6 +378,7 @@ func (res *Restorer) RestoreTo(ctx context.Context, dst string) (uint64, error) 
 	}
 
 	idx := data.NewHardlinkIndex[string]()
+	skippedLinks := make(map[string]struct{})
 	filerestorer := newFileRestorer(dst, res.repo.LoadBlobsFromPack, res.repo.LookupBlob,
 		res.repo.Connections(), res.opts.Sparse, res.opts.Delete, res.repo.StartWarmup, res.opts.Progress,
 		res.repo.ChunkerFactory().ZeroChunk())
@@ -409,16 +410,17 @@ func (res *Restorer) RestoreTo(ctx context.Context, dst string) (uint64, error) 
 				return nil
 			}
 
-			if node.Links > 1 {
-				if idx.Has(node.Inode, node.DeviceID) {
-					// a hardlinked file does not increase the restore size
-					res.opts.Progress.AddFile(0)
-					return nil
-				}
-				idx.Add(node.Inode, node.DeviceID, location)
+			if node.Links > 1 && idx.Has(node.Inode, node.DeviceID) {
+				// a hardlinked file does not increase the restore size
+				res.opts.Progress.AddFile(0)
+				return nil
 			}
 
 			buf, err = res.withOverwriteCheck(ctx, node, target, location, false, buf, func(updateMetadataOnly bool, matches *fileState) error {
+				if node.Links > 1 {
+					// only a file with the snapshot content can be the target of hard links
+					idx.Add(node.Inode, node.DeviceID, location)
+				}
 				if updateMetadataOnly {
 					res.opts.Progress.AddSkippedFile(location, node.Size)
 				} else {
@@ -440,6 +442,10 @@ func (res *Restorer) RestoreTo(ctx context.Context, dst string) (uint64, error) 
 				}
 				return nil
 			})
+			if node.Links > 1 && !idx.Has(node.Inode, node.DeviceID) {
+				// skipped files must not be replaced by a hard link in the second pass
+				skippedLinks[location] = struct{}{}
+			}
 			return err
 		},
 	})
@@ -467,6 +473,9 @@ func (res *Restorer) RestoreTo(ctx context.Context, dst string) (uint64, error) 
 				return err
 			}
 
+			if _, ok := skippedLinks[location]; ok {
+				return nil
+			}
 			if idx.Has(node.Inode, node.DeviceID) && idx.Value(node.Inode, node.DeviceID) != location {
 				_, err := res.withOverwriteCheck(ctx, node, target, location, true, nil, func(_ bool, _ *fileState) error {
 					return res.restoreHardlinkAt(node, filerestorer.targetPath(idx.Value(node.Inode, node.DeviceID)), target, location)

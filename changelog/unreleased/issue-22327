@@ -1,0 +1,12 @@
+Bugfix: Do not link restored files to skipped files in `restore`
+
+When restoring with `--overwrite never` or `--overwrite if-newer` into a
+directory in which an existing hard-linked file was kept, restic could
+restore the missing names of that file as hard links to the kept file.
+These names then contained the existing content instead of the content
+from the snapshot, and the metadata of the kept file was changed. Restic
+now leaves the kept file untouched and restores the missing names with
+the content from the snapshot.
+
+https://github.com/restic/restic/issues/22327
+https://github.com/restic/restic/pull/22334
