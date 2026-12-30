@@ -1278,6 +1278,66 @@ func TestRestoreIfChanged(t *testing.T) {
 	}
 }
 
+// A file with a single link must be restored as a separate file, even if a
+// hardlinked file in the snapshot has the same inode and device ID.
+func TestRestorerHardlinkSingleLinkSameInode(t *testing.T) {
+	const linkedData = "content: linked\n"
+	const singleData = "content: single link\n"
+	linked := File{Data: linkedData, Inode: 42, Links: 2}
+	single := File{Data: singleData, Inode: 42, Links: 1}
+
+	var tests = []struct {
+		name   string
+		nodes  map[string]Node
+		linked [2]string
+		single string
+	}{
+		{
+			name:   "single link after hardlinks",
+			nodes:  map[string]Node{"a1": linked, "a2": linked, "b": single},
+			linked: [2]string{"a1", "a2"},
+			single: "b",
+		},
+		{
+			name:   "single link before hardlinks",
+			nodes:  map[string]Node{"a": single, "b1": linked, "b2": linked},
+			linked: [2]string{"b1", "b2"},
+			single: "a",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			repo := repository.TestRepository(t)
+			sn, _ := saveSnapshot(t, repo, Snapshot{Nodes: test.nodes}, noopGetGenericAttributes)
+
+			tempdir := rtest.TempDir(t)
+			res := NewRestorer(repo, sn, Options{})
+			_, err := res.RestoreTo(t.Context(), tempdir)
+			rtest.OK(t, err)
+
+			for _, name := range test.linked {
+				buf, err := os.ReadFile(filepath.Join(tempdir, name))
+				rtest.OK(t, err)
+				rtest.Equals(t, linkedData, string(buf), "wrong content for "+name)
+			}
+			buf, err := os.ReadFile(filepath.Join(tempdir, test.single))
+			rtest.OK(t, err)
+			rtest.Equals(t, singleData, string(buf), "wrong content for "+test.single)
+
+			fi1, err := os.Stat(filepath.Join(tempdir, test.linked[0]))
+			rtest.OK(t, err)
+			fi2, err := os.Stat(filepath.Join(tempdir, test.linked[1]))
+			rtest.OK(t, err)
+			fiSingle, err := os.Stat(filepath.Join(tempdir, test.single))
+			rtest.OK(t, err)
+
+			rtest.Assert(t, os.SameFile(fi1, fi2), "%v and %v are not hardlinked", test.linked[0], test.linked[1])
+			rtest.Assert(t, !os.SameFile(fi1, fiSingle), "%v is a hardlink to %v", test.single, test.linked[0])
+		})
+	}
+}
+
 func TestRestoreDryRun(t *testing.T) {
 	snapshot := Snapshot{
 		Nodes: map[string]Node{

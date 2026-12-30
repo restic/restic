@@ -1,0 +1,14 @@
+Bugfix: Do not restore unrelated files as hard links in `restore`
+
+When a snapshot contained a hard-linked file and another file with a single
+link that had the same inode number and device ID, `restore` replaced the
+second file with a hard link to the first one. The restored file then had
+the content of the unrelated file, and unless `--verify` was used, no error
+was reported. Such snapshots can be created when a file is replaced while
+`backup` is running and the filesystem reuses its inode number for a new
+hard-linked file.
+
+Restic now only restores a file as a hard link if it had more than one link
+when it was backed up.
+
+https://github.com/restic/restic/pull/22342
