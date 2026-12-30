@@ -240,6 +240,9 @@ func (res *Restorer) traverseTreeInner(ctx context.Context, target, location str
 
 		if node.Type == data.NodeTypeDir {
 			if node.Subtree == nil {
+				// the expected directory content is unknown, force disable deletion
+				// to avoid removing existing files
+				res.opts.Delete = false
 				return nil, hasRestored, errors.Errorf("Dir without subtree in tree %v", treeID.Str())
 			}
 
