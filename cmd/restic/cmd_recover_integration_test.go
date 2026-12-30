@@ -70,3 +70,36 @@ func TestRecoverMultipleRoots(t *testing.T) {
 	testListSnapshots(t, env.gopts, 1)
 	testRunCheck(t, env.gopts)
 }
+
+func TestRecoverWithUnreadableSnapshot(t *testing.T) {
+	env, cleanup := withTestEnvironment(t)
+	// must list index more than once
+	env.gopts.BackendTestHook = nil
+	// bypass the cache so that the damaged snapshot file is actually read
+	env.gopts.NoCache = true
+	defer cleanup()
+
+	testSetupBackupData(t, env)
+
+	testRunBackup(t, "", []string{env.testdata}, BackupOptions{}, env.gopts)
+	ids := testListSnapshots(t, env.gopts, 1)
+	sn := testLoadSnapshot(t, env.gopts, ids[0])
+
+	// replace the snapshot file with invalid data so that loading it fails
+	snFile := filepath.Join(env.repo, "snapshots", ids[0].String())
+	rtest.OK(t, os.Remove(snFile))
+	rtest.OK(t, os.WriteFile(snFile, []byte("corrupt"), 0o600))
+
+	// recover must skip the unreadable snapshot instead of crashing
+	testRunRecover(t, env.gopts)
+
+	// remove the corrupt snapshot and check that the repository is consistent
+	rtest.OK(t, os.Remove(snFile))
+	ids = testListSnapshots(t, env.gopts, 1)
+	testRunCheck(t, env.gopts)
+
+	// check that the root tree of the unreadable snapshot was recovered
+	rtest.OK(t, withTermStatus(t, env.gopts, func(ctx context.Context, gopts global.Options) error {
+		return runCat(context.TODO(), gopts, []string{"tree", ids[0].String() + ":" + sn.Tree.Str()}, gopts.Term)
+	}))
+}
