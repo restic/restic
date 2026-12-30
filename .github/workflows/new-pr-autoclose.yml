@@ -1,0 +1,32 @@
+name: Auto-close pull requests from new contributors
+
+on:
+  pull_request_target:
+    # Only handle "opened" to allow maintainers to reopen PRs.
+    types: [opened]
+
+# This workflow runs in the context of the base repository, but only uses
+# event metadata and the GitHub API. It never checks out or executes code
+# from the pull request, so pull_request_target is safe here.
+
+jobs:
+  auto-close:
+    name: Close PRs from first-time contributors
+    # FIRST_TIME_CONTRIBUTOR: author has no merged PR in this repository yet.
+    # FIRST_TIMER: author has no prior contributions on GitHub at all.
+    # Only run in the canonical repository, not in forks of it.
+    if: >-
+      github.repository == 'restic/restic' &&
+      (github.event.pull_request.author_association == 'FIRST_TIME_CONTRIBUTOR' ||
+      github.event.pull_request.author_association == 'FIRST_TIMER')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Close pull request
+        env:
+          GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
+          PR_URL: "${{ github.event.pull_request.html_url }}"
+        run: |
+          gh pr close "$PR_URL" --comment "This repository currently does not accept pull requests from new contributors. This is unfortunately necessary due to the recent massive uptick in AI-generated contributions and the already very large backlog. A maintainer can reopen the pull request manually if the change looks useful."
