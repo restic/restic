@@ -12,19 +12,27 @@ on:
 jobs:
   auto-close:
     name: Close PRs from first-time contributors
-    # FIRST_TIME_CONTRIBUTOR: author has no merged PR in this repository yet.
-    # FIRST_TIMER: author has no prior contributions on GitHub at all.
     # Only run in the canonical repository, not in forks of it.
-    if: >-
-      github.repository == 'restic/restic' &&
-      (github.event.pull_request.author_association == 'FIRST_TIME_CONTRIBUTOR' ||
-      github.event.pull_request.author_association == 'FIRST_TIMER')
+    if: github.repository == 'restic/restic'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       pull-requests: write
     steps:
+      # Webhook author_association can be stale (NONE) for new contributors
+      # due to a GitHub race condition; query the API for the current value.
+      - name: Get author association
+        id: association
+        env:
+          GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
+        run: |
+          echo "value=$(gh api repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }} --jq '.author_association')" >> "$GITHUB_OUTPUT"
+      # FIRST_TIME_CONTRIBUTOR: author has no merged PR in this repository yet.
+      # FIRST_TIMER: author has no prior contributions on GitHub at all.
       - name: Close pull request
+        if: >-
+          steps.association.outputs.value == 'FIRST_TIME_CONTRIBUTOR' ||
+          steps.association.outputs.value == 'FIRST_TIMER'
         env:
           GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
           PR_URL: "${{ github.event.pull_request.html_url }}"
