@@ -17,6 +17,10 @@ const stillActive = 259
 // opening it is not enough: a process that has ended does not hold the lock.
 func (l *lockHandle) processExists() bool {
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(l.PID))
+	if err == windows.ERROR_ACCESS_DENIED {
+		// Another account's process: it exists, this one may not ask about it.
+		return true
+	}
 	if err != nil {
 		debug.Log("error searching for process %d: %v\n", l.PID, err)
 		return false

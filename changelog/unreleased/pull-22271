@@ -7,4 +7,8 @@ opened, so the lock of a restic process that had ended was not considered
 stale, and `unlock` kept it until the handle was closed or the lock was 30
 minutes old. Restic now checks whether the process has ended.
 
+The lock of a restic process running under another account, which restic may
+not open, was considered stale although that process was still running. Such a
+lock is now considered held.
+
 https://github.com/restic/restic/pull/22271
