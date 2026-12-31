@@ -112,7 +112,11 @@ func runRecover(ctx context.Context, gopts global.Options, term ui.Terminal) err
 	bar.Done()
 
 	printer.P("load snapshots\n")
-	err = data.ForAllSnapshots(ctx, snapshotLister, repo, nil, func(_ restic.ID, sn *data.Snapshot, _ error) error {
+	err = data.ForAllSnapshots(ctx, snapshotLister, repo, nil, func(_ restic.ID, sn *data.Snapshot, err error) error {
+		if err != nil {
+			printer.E("%v\n", err)
+			return nil
+		}
 		trees[*sn.Tree] = true
 		return nil
 	})

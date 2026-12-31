@@ -1,0 +1,9 @@
+Bugfix: Fix `recover` crashing when a snapshot file is unreadable
+
+The `recover` command crashed when a snapshot file in the repository
+could not be loaded, for example because it was damaged or truncated.
+
+Restic now prints a warning and skips unreadable snapshots, so the
+remaining data can still be recovered.
+
+https://github.com/restic/restic/pull/22352
