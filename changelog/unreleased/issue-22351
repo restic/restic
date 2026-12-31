@@ -6,3 +6,4 @@ describe the primary operation. Integrations can detect the cleanup failure
 and report that later exclusive operations may require attention.
 
 https://github.com/restic/restic/issues/22351
+https://github.com/restic/restic/pull/22354
