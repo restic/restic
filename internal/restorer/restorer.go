@@ -172,6 +172,8 @@ func (res *Restorer) traverseTreeInner(ctx context.Context, target, location str
 	// Skip out-of-order names to prevent symlink attacks based on duplicate names.
 	for item := range data.EnforceTreeOrder(tree) {
 		if errors.Is(item.Error, data.ErrTreeNotOrdered) {
+			// something is wrong with the snapshot, don't delete data
+			res.opts.Delete = false
 			debug.Log("unordered node in tree %v: %v", treeID, item.Error)
 			if err := res.sanitizeError(location, item.Error); err != nil {
 				return nil, hasRestored, err
