@@ -31,6 +31,7 @@ type Restorer struct {
 	Info  func(message string)
 	// SelectFilter determines whether the item is selectedForRestore or whether a childMayBeSelected.
 	// selectedForRestore must not depend on isDir as `removeUnexpectedFiles` always passes false to isDir.
+	// When isDir is true, selectedForRestore implies childMayBeSelected.
 	SelectFilter func(item string, isDir bool) (selectedForRestore bool, childMayBeSelected bool)
 
 	XattrSelectFilter func(xattrName string) (xattrSelectedForRestore bool)
@@ -172,6 +173,8 @@ func (res *Restorer) traverseTreeInner(ctx context.Context, target, location str
 	// Skip out-of-order names to prevent symlink attacks based on duplicate names.
 	for item := range data.EnforceTreeOrder(tree) {
 		if errors.Is(item.Error, data.ErrTreeNotOrdered) {
+			// something is wrong with the snapshot, don't delete data
+			res.opts.Delete = false
 			debug.Log("unordered node in tree %v: %v", treeID, item.Error)
 			if err := res.sanitizeError(location, item.Error); err != nil {
 				return nil, hasRestored, err
@@ -201,13 +204,13 @@ func (res *Restorer) traverseTreeInner(ctx context.Context, target, location str
 		// top-level directory.
 		nodeName := filepath.Base(filepath.Join(string(filepath.Separator), node.Name))
 		if nodeName != node.Name {
+			// force disable deletion to prevent unexpected behavior
+			res.opts.Delete = false
 			debug.Log("node %q has invalid name %q", node.Name, nodeName)
 			err := res.sanitizeError(location, errors.Errorf("invalid child node name %q", node.Name))
 			if err != nil {
 				return nil, hasRestored, err
 			}
-			// force disable deletion to prevent unexpected behavior
-			res.opts.Delete = false
 			continue
 		}
 
@@ -217,12 +220,12 @@ func (res *Restorer) traverseTreeInner(ctx context.Context, target, location str
 		if target == nodeTarget || !fs.HasPathPrefix(target, nodeTarget) {
 			debug.Log("target: %v %v", target, nodeTarget)
 			debug.Log("node %q has invalid target path %q", node.Name, nodeTarget)
+			// force disable deletion to prevent unexpected behavior
+			res.opts.Delete = false
 			err := res.sanitizeError(nodeLocation, errors.New("node has invalid path"))
 			if err != nil {
 				return nil, hasRestored, err
 			}
-			// force disable deletion to prevent unexpected behavior
-			res.opts.Delete = false
 			continue
 		}
 
@@ -233,6 +236,9 @@ func (res *Restorer) traverseTreeInner(ctx context.Context, target, location str
 
 		selectedForRestore, childMayBeSelected := res.SelectFilter(nodeLocation, node.Type == data.NodeTypeDir)
 		debug.Log("SelectFilter returned %v %v for %q", selectedForRestore, childMayBeSelected, nodeLocation)
+		if node.Type == data.NodeTypeDir && selectedForRestore && !childMayBeSelected {
+			panic("selected directory has childMayBeSelected=false")
+		}
 
 		if selectedForRestore {
 			hasRestored = true
@@ -240,7 +246,12 @@ func (res *Restorer) traverseTreeInner(ctx context.Context, target, location str
 
 		if node.Type == data.NodeTypeDir {
 			if node.Subtree == nil {
-				return nil, hasRestored, errors.Errorf("Dir without subtree in tree %v", treeID.Str())
+				// something is wrong with the snapshot, don't delete data
+				res.opts.Delete = false
+				if err := res.sanitizeError(nodeLocation, errors.Errorf("directory without subtree in tree %v", treeID.Str())); err != nil {
+					return nil, hasRestored, err
+				}
+				continue
 			}
 
 			if selectedForRestore && visitor.enterDir != nil {
@@ -257,7 +268,8 @@ func (res *Restorer) traverseTreeInner(ctx context.Context, target, location str
 
 			if childMayBeSelected {
 				childFilenames, childHasRestored, err = res.traverseTreeInner(ctx, nodeTarget, nodeLocation, *node.Subtree, visitor)
-				err = res.sanitizeError(nodeLocation, err)
+				// Errors must be sanitized at the source. If an error is returned here,
+				// then the only thing left to do is to unwind the call tree.
 				if err != nil {
 					return nil, hasRestored, err
 				}
@@ -504,6 +516,9 @@ func (res *Restorer) RestoreTo(ctx context.Context, dst string) (uint64, error) 
 func (res *Restorer) removeUnexpectedFiles(ctx context.Context, target, location string, expectedFilenames []string) error {
 	if !res.opts.Delete {
 		panic("internal error")
+	}
+	if expectedFilenames == nil {
+		panic("no expected filenames array was passed")
 	}
 
 	entries, err := fs.Readdirnames(fs.NewLocal(), target, fs.O_NOFOLLOW)
