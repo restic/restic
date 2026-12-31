@@ -44,11 +44,12 @@ var lockerInst = &locker{
 
 // LockRepo acquires a repository lock. The returned context is cancelled when
 // Unlock is called; cancelling the original context stops lock refresh.
-func LockRepo(ctx context.Context, repo *Repository, exclusive bool, retryLock time.Duration, printRetry func(msg string), logger func(format string, args ...any)) (func(), context.Context, error) {
-	return lockerInst.Lock(ctx, repo, exclusive, retryLock, printRetry, logger)
+// reportUnlockError is called if the final lock removal fails.
+func LockRepo(ctx context.Context, repo *Repository, exclusive bool, retryLock time.Duration, printRetry func(msg string), logger func(format string, args ...any), reportUnlockError func(error)) (func(), context.Context, error) {
+	return lockerInst.Lock(ctx, repo, exclusive, retryLock, printRetry, logger, reportUnlockError)
 }
 
-func (l *locker) Lock(ctx context.Context, r *Repository, exclusive bool, retryLock time.Duration, printRetry func(msg string), logger func(format string, args ...any)) (func(), context.Context, error) {
+func (l *locker) Lock(ctx context.Context, r *Repository, exclusive bool, retryLock time.Duration, printRetry func(msg string), logger func(format string, args ...any), reportUnlockError func(error)) (func(), context.Context, error) {
 	var lock *lockHandle
 	var err error
 
@@ -104,7 +105,7 @@ retryLoop:
 	refreshChan := make(chan struct{})
 	forceRefreshChan := make(chan refreshLockRequest)
 
-	go l.refreshLocks(ctx, repo.be, unlocker, refreshChan, forceRefreshChan, logger)
+	go l.refreshLocks(ctx, repo.be, unlocker, refreshChan, forceRefreshChan, logger, reportUnlockError)
 	go l.monitorLockRefresh(ctx, unlocker, refreshChan, forceRefreshChan, logger)
 
 	return unlocker.Unlock, ctx, nil
@@ -121,7 +122,7 @@ type refreshLockRequest struct {
 	result chan bool
 }
 
-func (l *locker) refreshLocks(ctx context.Context, backend backend.Backend, unlocker *unlocker, refreshed chan<- struct{}, forceRefresh <-chan refreshLockRequest, logger func(format string, args ...any)) {
+func (l *locker) refreshLocks(ctx context.Context, backend backend.Backend, unlocker *unlocker, refreshed chan<- struct{}, forceRefresh <-chan refreshLockRequest, logger func(format string, args ...any), reportUnlockError func(error)) {
 	debug.Log("start")
 	lock := unlocker.lock
 	ticker := time.NewTicker(l.refreshInterval)
@@ -136,7 +137,7 @@ func (l *locker) refreshLocks(ctx context.Context, backend backend.Backend, unlo
 		debug.Log("unlocking repository with lock %v", lock)
 		if err := lock.unlock(ctx); err != nil {
 			debug.Log("error while unlocking: %v", err)
-			logger("error while unlocking: %v", err)
+			reportUnlockError(err)
 		}
 
 		unlocker.refreshWG.Done()

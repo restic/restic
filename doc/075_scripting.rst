@@ -212,6 +212,22 @@ It will hold the error message and the exit code.
 | ``message``      | Error message               | string |
 +------------------+-----------------------------+--------+
 
+Lock cleanup warnings
+---------------------
+
+If removing the repository lock fails at the end of a command, restic emits a
+JSON warning on ``stderr`` in JSON mode. The command's exit code and main JSON
+output still describe the primary operation. Automation can inspect the warning
+for a potential remaining lock that may affect later commands.
+
++------------------+---------------------------------+--------+
+| ``message_type`` | Always "warning"                | string |
++------------------+---------------------------------+--------+
+| ``during``       | Always "unlock"                 | string |
++------------------+---------------------------------+--------+
+| ``message``      | Error removing the lock         | string |
++------------------+---------------------------------+--------+
+
 Output formats
 --------------
 

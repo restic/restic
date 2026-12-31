@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/restic/restic/internal/global"
 	"github.com/restic/restic/internal/repository"
 	"github.com/restic/restic/internal/restic"
+	"github.com/restic/restic/internal/ui"
 )
 
 func internalOpenWithLocked(ctx context.Context, gopts global.Options, dryRun bool, exclusive bool, printer restic.Printer) (context.Context, *repository.Repository, func(), error) {
@@ -20,7 +22,9 @@ func internalOpenWithLocked(ctx context.Context, gopts global.Options, dryRun bo
 			if !gopts.JSON {
 				printer.P("%s", msg)
 			}
-		}, printer.E)
+		}, printer.E, func(err error) {
+			printer.E("%s", lockCleanupMessage(gopts.JSON, err))
+		})
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -45,4 +49,21 @@ func openWithAppendLock(ctx context.Context, gopts global.Options, dryRun bool, 
 
 func openWithExclusiveLock(ctx context.Context, gopts global.Options, dryRun bool, printer restic.Printer) (context.Context, *repository.Repository, func(), error) {
 	return internalOpenWithLocked(ctx, gopts, dryRun, true, printer)
+}
+
+// lockCleanupMessage reports a failed lock removal without changing the command result.
+func lockCleanupMessage(json bool, err error) string {
+	message := fmt.Sprintf("error while unlocking: %v", err)
+	if !json {
+		return message
+	}
+	return ui.ToJSONString(struct {
+		MessageType string `json:"message_type"`
+		During      string `json:"during"`
+		Message     string `json:"message"`
+	}{
+		MessageType: "warning",
+		During:      "unlock",
+		Message:     message,
+	})
 }
