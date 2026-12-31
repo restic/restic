@@ -201,13 +201,13 @@ func (res *Restorer) traverseTreeInner(ctx context.Context, target, location str
 		// top-level directory.
 		nodeName := filepath.Base(filepath.Join(string(filepath.Separator), node.Name))
 		if nodeName != node.Name {
+			// force disable deletion to prevent unexpected behavior
+			res.opts.Delete = false
 			debug.Log("node %q has invalid name %q", node.Name, nodeName)
 			err := res.sanitizeError(location, errors.Errorf("invalid child node name %q", node.Name))
 			if err != nil {
 				return nil, hasRestored, err
 			}
-			// force disable deletion to prevent unexpected behavior
-			res.opts.Delete = false
 			continue
 		}
 
@@ -217,12 +217,12 @@ func (res *Restorer) traverseTreeInner(ctx context.Context, target, location str
 		if target == nodeTarget || !fs.HasPathPrefix(target, nodeTarget) {
 			debug.Log("target: %v %v", target, nodeTarget)
 			debug.Log("node %q has invalid target path %q", node.Name, nodeTarget)
+			// force disable deletion to prevent unexpected behavior
+			res.opts.Delete = false
 			err := res.sanitizeError(nodeLocation, errors.New("node has invalid path"))
 			if err != nil {
 				return nil, hasRestored, err
 			}
-			// force disable deletion to prevent unexpected behavior
-			res.opts.Delete = false
 			continue
 		}
 
@@ -240,10 +240,12 @@ func (res *Restorer) traverseTreeInner(ctx context.Context, target, location str
 
 		if node.Type == data.NodeTypeDir {
 			if node.Subtree == nil {
-				// the expected directory content is unknown, force disable deletion
-				// to avoid removing existing files
+				// something is wrong with the snapshot, don't delete data
 				res.opts.Delete = false
-				return nil, hasRestored, errors.Errorf("Dir without subtree in tree %v", treeID.Str())
+				if err := res.sanitizeError(nodeLocation, errors.Errorf("directory without subtree in tree %v", treeID.Str())); err != nil {
+					return nil, hasRestored, err
+				}
+				continue
 			}
 
 			if selectedForRestore && visitor.enterDir != nil {
@@ -260,7 +262,8 @@ func (res *Restorer) traverseTreeInner(ctx context.Context, target, location str
 
 			if childMayBeSelected {
 				childFilenames, childHasRestored, err = res.traverseTreeInner(ctx, nodeTarget, nodeLocation, *node.Subtree, visitor)
-				err = res.sanitizeError(nodeLocation, err)
+				// Errors must be sanitized at the source. If an error is returned here,
+				// then the only thing left to do is to unwind the call tree.
 				if err != nil {
 					return nil, hasRestored, err
 				}

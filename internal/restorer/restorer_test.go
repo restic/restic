@@ -1582,39 +1582,28 @@ func TestRestoreDeleteNilSubtree(t *testing.T) {
 	repo := repository.TestRepository(t)
 	tempdir := rtest.TempDir(t)
 	ctx := t.Context()
+	subdir := filepath.Join(tempdir, "sub")
 
 	// existing content in the target that is not known to the snapshot
-	rtest.OK(t, os.MkdirAll(filepath.Join(tempdir, "sub"), 0o755))
-	rtest.OK(t, os.WriteFile(filepath.Join(tempdir, "sub", "keep"), []byte("keep"), 0o644))
-	// a file that is also present in the snapshot, e.g. from an earlier restore
-	rtest.OK(t, os.WriteFile(filepath.Join(tempdir, "sub", "zfile"), []byte("old content"), 0o644))
+	rtest.OK(t, os.MkdirAll(subdir, 0o755))
+	rtest.OK(t, os.WriteFile(filepath.Join(subdir, "keep"), []byte("keep"), 0o644))
 
 	var rootID restic.ID
 	rtest.OK(t, repo.WithBlobUploader(ctx, func(ctx context.Context, uploader restic.BlobSaverWithAsync) error {
 		subID := data.TestSaveNodes(t, ctx, uploader, []*data.Node{
 			{
-				Type:    data.NodeTypeFile,
-				Mode:    0o644,
-				Name:    "afile",
-				UID:     uint32(os.Getuid()),
-				GID:     uint32(os.Getgid()),
-				Content: []restic.ID{saveFile(t, uploader, "content: afile\n")},
-				Size:    uint64(len("content: afile\n")),
-			},
-			{
 				// directory node without a subtree reference
 				Type: data.NodeTypeDir,
-				Mode: 0o755,
 				Name: "mdir",
-				UID:  uint32(os.Getuid()),
-				GID:  uint32(os.Getgid()),
 			},
 			{
-				Type: data.NodeTypeFile,
-				Mode: 0o644,
-				Name: "zfile",
-				UID:  uint32(os.Getuid()),
-				GID:  uint32(os.Getgid()),
+				Type:    data.NodeTypeFile,
+				Mode:    0o644,
+				Name:    "zfile",
+				UID:     uint32(os.Getuid()),
+				GID:     uint32(os.Getgid()),
+				Content: []restic.ID{saveFile(t, uploader, "content: zfile\n")},
+				Size:    uint64(len("content: zfile\n")),
 			},
 		})
 		rootID = data.TestSaveNodes(t, ctx, uploader, []*data.Node{
@@ -1636,7 +1625,7 @@ func TestRestoreDeleteNilSubtree(t *testing.T) {
 
 	res := NewRestorer(repo, sn, Options{Delete: true})
 	var errs []error
-	res.Error = func(location string, err error) error {
+	res.Error = func(_ string, err error) error {
 		errs = append(errs, err)
 		return nil
 	}
@@ -1645,21 +1634,15 @@ func TestRestoreDeleteNilSubtree(t *testing.T) {
 	rtest.OK(t, err)
 	rtest.Assert(t, len(errs) > 0, "expected an error for the directory without subtree")
 	for _, err := range errs {
-		rtest.Assert(t, strings.Contains(err.Error(), "Dir without subtree"), "unexpected error %v", err)
+		rtest.Assert(t, strings.Contains(err.Error(), "without subtree"), "unexpected error %v", err)
 	}
 
-	// nothing in the target directory may be deleted, and the file restored
-	// before the error must still be there with its new content
-	for _, fn := range []string{"keep", "afile", "zfile"} {
-		_, err := os.Stat(filepath.Join(tempdir, "sub", fn))
-		rtest.OK(t, err)
-	}
-	content, err := os.ReadFile(filepath.Join(tempdir, "sub", "afile"))
+	content, err := os.ReadFile(filepath.Join(subdir, "keep"))
 	rtest.OK(t, err)
-	rtest.Equals(t, "content: afile\n", string(content))
-	content, err = os.ReadFile(filepath.Join(tempdir, "sub", "zfile"))
+	rtest.Equals(t, "keep", string(content))
+	content, err = os.ReadFile(filepath.Join(subdir, "zfile"))
 	rtest.OK(t, err)
-	rtest.Equals(t, "old content", string(content))
+	rtest.Equals(t, "content: zfile\n", string(content))
 }
 
 func TestRestoreToFile(t *testing.T) {
