@@ -754,6 +754,26 @@ func TestRestorerTraverseTree(t *testing.T) {
 	}
 }
 
+func TestRestorerSelectFilterDirectoryInvariant(t *testing.T) {
+	repo := repository.TestRepository(t)
+	sn, _ := saveSnapshot(t, repo, Snapshot{
+		Nodes: map[string]Node{
+			"dir": Dir{},
+		},
+	}, noopGetGenericAttributes)
+
+	res := NewRestorer(repo, sn, Options{})
+	res.SelectFilter = func(string, bool) (bool, bool) {
+		return true, false
+	}
+	defer func() {
+		r := recover()
+		rtest.Equals(t, "selected directory has childMayBeSelected=false", r)
+	}()
+
+	_, _ = res.RestoreTo(t.Context(), t.TempDir())
+}
+
 func normalizeFileMode(mode os.FileMode) os.FileMode {
 	if runtime.GOOS == "windows" {
 		if mode.IsDir() {
@@ -1481,10 +1501,9 @@ func TestRestoreDelete(t *testing.T) {
 		{
 			selectFilter: func(item string, isDir bool) (selectedForRestore bool, childMayBeSelected bool) {
 				switch item {
-				case filepath.FromSlash("/dir"):
+				case filepath.FromSlash("/dir"), filepath.FromSlash("/dir2"):
 					selectedForRestore = true
-				case filepath.FromSlash("/dir2"):
-					selectedForRestore = true
+					childMayBeSelected = isDir
 				}
 				return
 			},

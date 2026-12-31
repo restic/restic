@@ -31,6 +31,7 @@ type Restorer struct {
 	Info  func(message string)
 	// SelectFilter determines whether the item is selectedForRestore or whether a childMayBeSelected.
 	// selectedForRestore must not depend on isDir as `removeUnexpectedFiles` always passes false to isDir.
+	// When isDir is true, selectedForRestore implies childMayBeSelected.
 	SelectFilter func(item string, isDir bool) (selectedForRestore bool, childMayBeSelected bool)
 
 	XattrSelectFilter func(xattrName string) (xattrSelectedForRestore bool)
@@ -235,6 +236,9 @@ func (res *Restorer) traverseTreeInner(ctx context.Context, target, location str
 
 		selectedForRestore, childMayBeSelected := res.SelectFilter(nodeLocation, node.Type == data.NodeTypeDir)
 		debug.Log("SelectFilter returned %v %v for %q", selectedForRestore, childMayBeSelected, nodeLocation)
+		if node.Type == data.NodeTypeDir && selectedForRestore && !childMayBeSelected {
+			panic("selected directory has childMayBeSelected=false")
+		}
 
 		if selectedForRestore {
 			hasRestored = true
@@ -512,6 +516,9 @@ func (res *Restorer) RestoreTo(ctx context.Context, dst string) (uint64, error) 
 func (res *Restorer) removeUnexpectedFiles(ctx context.Context, target, location string, expectedFilenames []string) error {
 	if !res.opts.Delete {
 		panic("internal error")
+	}
+	if expectedFilenames == nil {
+		panic("no expected filenames array was passed")
 	}
 
 	entries, err := fs.Readdirnames(fs.NewLocal(), target, fs.O_NOFOLLOW)
