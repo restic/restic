@@ -377,9 +377,9 @@ func TestLockStaleRefreshAfterSlowRemoveDetected(t *testing.T) {
 		// Let adoptReplacementLock's Remove succeed so lock.refresh() returns nil.
 		release()
 
-		// Advance less than refreshabilityTimeout: tryRefreshStaleLock must run immediately
-		// and cancel wrappedCtx because the replacement lock no longer exists.
-		time.Sleep(500 * time.Millisecond)
+		// monitorLockRefresh is already waiting to send on forceRefresh, so
+		// tryRefreshStaleLock must run immediately and cancel wrappedCtx because
+		// the replacement lock no longer exists.
 		synctest.Wait()
 
 		rtest.Assert(t, wrappedCtx.Err() != nil,

@@ -231,14 +231,15 @@ func (l *locker) monitorLockRefresh(ctx context.Context, unlocker *unlocker, ref
 
 			// inform refresh goroutine about forced refresh, draining any
 			// delayed refresh notifications to avoid deadlocking with refreshLocks
-			for sent := false; !sent; {
+		sendLoop:
+			for {
 				select {
 				case <-ctx.Done():
-					return
+					break sendLoop
 				case <-refreshed:
 					// ignore delayed refresh notifications while the stale lock is refreshed
 				case forceRefresh <- refreshReq:
-					sent = true
+					break sendLoop
 				}
 			}
 		case success := <-refreshStaleLockResult:
