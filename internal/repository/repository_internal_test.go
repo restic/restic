@@ -604,7 +604,62 @@ func TestOpenKeyShortData(t *testing.T) {
 		rtest.Assert(t, err != nil, "expected an error for key data of length %d", len(data))
 		rtest.Assert(t, strings.Contains(err.Error(), "too short"),
 			"expected a 'too short' error, got %v", err)
+		rtest.Assert(t, errors.Is(err, ErrInvalidKey), "expected ErrInvalidKey, got %v", err)
 	}
+}
+
+// A hostile or corrupt key file must not stop the search, and it must not be
+// able to force an unbounded scrypt before the MAC is checked.
+func TestSearchKeySkipsInvalidKeyFile(t *testing.T) {
+	repo, _, be := TestRepositoryWithVersion(t, 0)
+
+	hostile, err := json.Marshal(Key{
+		KDF:  "scrypt",
+		N:    1 << 30,
+		R:    8,
+		P:    1,
+		Salt: make([]byte, 64),
+		Data: []byte("not a ciphertext"),
+	})
+	rtest.OK(t, err)
+	hostileID := saveRawFile(t, be, backend.KeyFile, hostile)
+
+	garbageID := saveRawFile(t, be, backend.KeyFile, []byte("not json"))
+
+	repo.be = prefixListBackend{Backend: repo.be, first: []string{hostileID.String(), garbageID.String()}}
+
+	key, err := searchKey(context.TODO(), repo, rtest.TestPassword, 0, "")
+	rtest.OK(t, err)
+	rtest.Assert(t, key != nil, "valid key was not found")
+
+	_, err = openKey(context.TODO(), repo, hostileID, rtest.TestPassword)
+	rtest.Assert(t, errors.Is(err, ErrInvalidKey), "hostile key: %v", err)
+	_, err = openKey(context.TODO(), repo, garbageID, rtest.TestPassword)
+	rtest.Assert(t, errors.Is(err, ErrInvalidKey), "garbage key: %v", err)
+}
+
+func saveRawFile(t *testing.T, be backend.Backend, tpe backend.FileType, buf []byte) restic.ID {
+	t.Helper()
+	id := restic.Hash(buf)
+	h := backend.Handle{Type: tpe, Name: id.String()}
+	rtest.OK(t, be.Save(context.TODO(), h, backend.NewByteReader(buf, be.Hasher())))
+	return id
+}
+
+// prefixListBackend lists named files first. Files may appear twice;
+// searchKey skips invalid ones idempotently.
+type prefixListBackend struct {
+	backend.Backend
+	first []string
+}
+
+func (b prefixListBackend) List(ctx context.Context, tpe backend.FileType, fn func(backend.FileInfo) error) error {
+	for _, name := range b.first {
+		if err := fn(backend.FileInfo{Name: name}); err != nil {
+			return err
+		}
+	}
+	return b.Backend.List(ctx, tpe, fn)
 }
 
 // The config file is exempt from the ID check in LoadRaw, so a truncated one

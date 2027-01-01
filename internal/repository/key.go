@@ -24,6 +24,10 @@ var (
 
 	// ErrMaxKeysReached is returned when the maximum number of keys was checked and no key could be found.
 	ErrMaxKeysReached = errors.New("maximum number of keys reached")
+
+	// ErrInvalidKey means the key file is unusable; search continues with
+	// the next key. Backend read failures are not ErrInvalidKey.
+	ErrInvalidKey = errors.New("invalid key file")
 )
 
 // Key represents an encrypted master key for a repository.
@@ -78,7 +82,7 @@ func openKey(ctx context.Context, s *Repository, id restic.ID, password string) 
 
 	// check KDF
 	if k.KDF != "scrypt" {
-		return nil, errors.New("only supported KDF is scrypt()")
+		return nil, fmt.Errorf("only supported KDF is scrypt(): %w", ErrInvalidKey)
 	}
 
 	// derive user key
@@ -89,12 +93,12 @@ func openKey(ctx context.Context, s *Repository, id restic.ID, password string) 
 	}
 	k.user, err = crypto.KDF(params, k.Salt, password)
 	if err != nil {
-		return nil, errors.Wrap(err, "crypto.KDF")
+		return nil, fmt.Errorf("%w: crypto.KDF: %w", ErrInvalidKey, err)
 	}
 
 	// decrypt master keys
 	if len(k.Data) < crypto.CiphertextLength(0) {
-		return nil, errors.New("invalid key file, data too short")
+		return nil, fmt.Errorf("invalid key file, data too short: %w", ErrInvalidKey)
 	}
 
 	nonce, ciphertext := k.Data[:k.user.NonceSize()], k.Data[k.user.NonceSize():]
@@ -108,12 +112,12 @@ func openKey(ctx context.Context, s *Repository, id restic.ID, password string) 
 	err = json.Unmarshal(buf, k.master)
 	if err != nil {
 		debug.Log("Unmarshal() returned error %v", err)
-		return nil, errors.Wrap(err, "Unmarshal")
+		return nil, fmt.Errorf("%w: failed to unmarshal: %w", ErrInvalidKey, err)
 	}
 	k.id = id
 
 	if !k.Valid() {
-		return nil, errors.New("Invalid key for repository")
+		return nil, fmt.Errorf("invalid key for repository: %w", ErrInvalidKey)
 	}
 
 	return k, nil
@@ -158,8 +162,9 @@ func searchKey(ctx context.Context, s *Repository, password string, maxKeys int,
 		if err != nil {
 			debug.Log("key %v returned error %v", id.String(), err)
 
-			// ErrUnauthenticated means the password is wrong, try the next key
-			if errors.Is(err, crypto.ErrUnauthenticated) {
+			// A wrong password or a key file that cannot be used: try the next key.
+			// A backend read error still stops the search.
+			if errors.Is(err, crypto.ErrUnauthenticated) || errors.Is(err, ErrInvalidKey) {
 				return nil
 			}
 
@@ -197,7 +202,7 @@ func LoadKey(ctx context.Context, s *Repository, id restic.ID) (k *Key, err erro
 	k = &Key{}
 	err = json.Unmarshal(data, k)
 	if err != nil {
-		return nil, errors.Wrap(err, "Unmarshal")
+		return nil, fmt.Errorf("%w: failed to unmarshal: %w", ErrInvalidKey, err)
 	}
 
 	return k, nil
