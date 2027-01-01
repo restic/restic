@@ -94,17 +94,16 @@ func (d *Dumper) sendNodes(ctx context.Context, root *data.Node, ch chan *data.N
 		return nil
 	}
 
-	// dir is the directory that contains the nodes passed to ProcessNode
-	dir := root.Path
 	return walker.Walk(ctx, d.repo, *root.Subtree, walker.WalkVisitor{
 		EnforceTreeOrder: true,
-		ProcessNode: func(_ restic.ID, nodePath string, node *data.Node, err error) error {
+		ProcessNode: func(_ restic.ID, parentPath string, node *data.Node, err error) error {
 			if errors.Is(err, data.ErrTreeNotOrdered) {
-				d.Error(path.Join(root.Path, nodePath), err)
+				p := path.Join(parentPath, node.Name)
+				d.Error(path.Join(root.Path, p), err)
 				// Skip only this entry. ErrSkipNode would drop the rest of a non-directory.
 				return nil
 			} else if node != nil && !data.IsValidNodeName(node.Name) {
-				d.Error(dir, errors.Errorf("invalid child node name %q", node.Name))
+				d.Error(path.Join(root.Path, parentPath), errors.Errorf("invalid child node name %q", node.Name))
 				if node.Type == data.NodeTypeDir {
 					return walker.ErrSkipNode
 				}
@@ -115,12 +114,9 @@ func (d *Dumper) sendNodes(ctx context.Context, root *data.Node, ch chan *data.N
 				return nil
 			}
 
-			node.Path = path.Join(root.Path, nodePath)
+			node.Path = path.Join(root.Path, parentPath, node.Name)
 			if node.Type != data.NodeTypeFile && node.Type != data.NodeTypeDir && node.Type != data.NodeTypeSymlink {
 				return nil
-			}
-			if node.Type == data.NodeTypeDir {
-				dir = node.Path
 			}
 
 			select {
@@ -128,10 +124,6 @@ func (d *Dumper) sendNodes(ctx context.Context, root *data.Node, ch chan *data.N
 			case <-ctx.Done():
 				return ctx.Err()
 			}
-			return nil
-		},
-		LeaveDir: func(nodePath string) error {
-			dir = path.Dir(path.Join(root.Path, nodePath))
 			return nil
 		},
 	})

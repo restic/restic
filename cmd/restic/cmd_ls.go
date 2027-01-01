@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -430,7 +431,7 @@ func runLs(ctx context.Context, opts LsOptions, gopts global.Options, args []str
 		return err
 	}
 
-	processNode := func(_ restic.ID, nodepath string, node *data.Node, err error) error {
+	processNode := func(_ restic.ID, parentPath string, node *data.Node, err error) error {
 		if err != nil {
 			return err
 		}
@@ -438,6 +439,7 @@ func runLs(ctx context.Context, opts LsOptions, gopts global.Options, args []str
 			return nil
 		}
 
+		nodepath := path.Join(parentPath, node.Name)
 		printedDir := false
 		if withinDir(nodepath) {
 			// if we're within a target path, print the node
@@ -479,10 +481,10 @@ func runLs(ctx context.Context, opts LsOptions, gopts global.Options, args []str
 
 	err = walker.Walk(ctx, repo, *sn.Tree, walker.WalkVisitor{
 		ProcessNode: processNode,
-		LeaveDir: func(path string) error {
+		LeaveDir: func(dirPath string) error {
 			// the root path `/` has no corresponding node and is thus also skipped by processNode
-			if path != "/" {
-				return printer.LeaveDir(path)
+			if dirPath != "/" {
+				return printer.LeaveDir(dirPath)
 			}
 			return nil
 		},

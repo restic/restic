@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"path"
 	"sort"
 	"strings"
 	"time"
@@ -272,7 +273,7 @@ func (f *Finder) findInSnapshot(ctx context.Context, sn *data.Snapshot) error {
 	}
 
 	f.out.newsn = sn
-	return walker.Walk(ctx, f.repo, *sn.Tree, walker.WalkVisitor{ProcessNode: func(parentTreeID restic.ID, nodepath string, node *data.Node, err error) error {
+	return walker.Walk(ctx, f.repo, *sn.Tree, walker.WalkVisitor{ProcessNode: func(parentTreeID restic.ID, parentPath string, node *data.Node, err error) error {
 		if err != nil {
 			debug.Log("Error loading tree %v: %v", parentTreeID, err)
 
@@ -286,6 +287,7 @@ func (f *Finder) findInSnapshot(ctx context.Context, sn *data.Snapshot) error {
 			return nil
 		}
 
+		nodepath := path.Join(parentPath, node.Name)
 		normalizedNodepath := nodepath
 		if f.pat.ignoreCase {
 			normalizedNodepath = strings.ToLower(nodepath)
@@ -371,7 +373,7 @@ func (f *Finder) findIDs(ctx context.Context, sn *data.Snapshot) error {
 	}
 
 	f.out.newsn = sn
-	return walker.Walk(ctx, f.repo, *sn.Tree, walker.WalkVisitor{ProcessNode: func(parentTreeID restic.ID, nodepath string, node *data.Node, err error) error {
+	return walker.Walk(ctx, f.repo, *sn.Tree, walker.WalkVisitor{ProcessNode: func(parentTreeID restic.ID, parentPath string, node *data.Node, err error) error {
 		if err != nil {
 			debug.Log("Error loading tree %v: %v", parentTreeID, err)
 
@@ -382,14 +384,13 @@ func (f *Finder) findIDs(ctx context.Context, sn *data.Snapshot) error {
 		}
 
 		if node == nil {
-			if nodepath == "/" {
-				if err := f.findTree(parentTreeID, "/"); err != nil {
-					return err
-				}
+			if err := f.findTree(parentTreeID, "/"); err != nil {
+				return err
 			}
 			return nil
 		}
 
+		nodepath := path.Join(parentPath, node.Name)
 		if node.Type == "dir" && len(f.treeIDs) > 0 {
 			if err := f.findTree(*node.Subtree, nodepath); err != nil {
 				return err
