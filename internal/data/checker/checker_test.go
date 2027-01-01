@@ -684,6 +684,42 @@ func TestCheckerUnorderedTree(t *testing.T) {
 	test.Equals(t, 0, len(unused))
 }
 
+func TestCheckerMalformedTree(t *testing.T) {
+	repo := repository.TestRepository(t)
+	ctx := t.Context()
+
+	// The tree blob has a valid header, but the second node fails to decode.
+	malformedTree := []byte(`{"nodes":[{"name":"a","type":"file","content":[]},broken]}`)
+
+	var rootID restic.ID
+	test.OK(t, repo.WithBlobUploader(ctx, func(ctx context.Context, uploader restic.BlobSaverWithAsync) error {
+		var err error
+		rootID, _, _, err = uploader.SaveBlob(ctx, restic.TreeBlob, malformedTree, restic.ID{}, false)
+		return err
+	}))
+
+	snapshot, err := data.NewSnapshot([]string{"/"}, nil, "test", time.Now())
+	test.OK(t, err)
+	snapshot.Tree = &rootID
+	_, err = data.SaveSnapshot(ctx, repo, snapshot)
+	test.OK(t, err)
+
+	// A mid-stream decode error must be reported, not crash the checker.
+	chkr := checker.New(repo, true)
+	errs := checkStruct(chkr)
+	test.Equals(t, 1, len(errs))
+
+	treeErr, ok := errs[0].(*checker.TreeError)
+	test.Assert(t, ok, "expected TreeError, got %T", errs[0])
+	test.Equals(t, rootID, treeErr.ID)
+	test.Equals(t, 1, len(treeErr.Errors))
+
+	checkErr, ok := treeErr.Errors[0].(*checker.Error)
+	test.Assert(t, ok, "expected checker.Error, got %T", treeErr.Errors[0])
+	test.Assert(t, strings.Contains(checkErr.Error(), "failed to decode tree"),
+		"unexpected error message: %v", checkErr)
+}
+
 func BenchmarkCheckerSnapshotScaling(b *testing.B) {
 	counts := []int{50, 100, 200}
 	for _, count := range counts {
