@@ -11,10 +11,13 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
+	"github.com/restic/restic/internal/data"
 	"github.com/restic/restic/internal/global"
 	"github.com/restic/restic/internal/restic"
 	rtest "github.com/restic/restic/internal/test"
+	"github.com/restic/restic/internal/ui/progress"
 )
 
 func testRunRepairSnapshot(t testing.TB, gopts global.Options, forget bool) {
@@ -172,4 +175,85 @@ func TestRepairSnapshotsBrokenSnapshots(t *testing.T) {
 
 	// verify that there are no snapshot errors
 	testRunCheck(t, env.gopts)
+}
+
+// testSaveNilTreeSnapshot saves a snapshot whose tree reference is null.
+func testSaveNilTreeSnapshot(t testing.TB, env *testEnvironment) {
+	t.Helper()
+	rtest.OK(t, withTermStatus(t, env.gopts, func(ctx context.Context, gopts global.Options) error {
+		printer := progress.NewTerminalPrinter(gopts.JSON, gopts.Verbosity, gopts.Term)
+		_, repo, unlock, err := openWithExclusiveLock(ctx, gopts, false, printer)
+		rtest.OK(t, err)
+		defer unlock()
+
+		sn, err := data.NewSnapshot([]string{"/nil-tree"}, []string{"test"}, "foo", time.Now())
+		rtest.OK(t, err)
+		_, err = data.SaveSnapshot(ctx, repo, sn)
+		return err
+	}))
+}
+
+// testSaveNilSubtreeSnapshot saves a snapshot whose root tree contains a
+// directory node without a subtree reference.
+func testSaveNilSubtreeSnapshot(t testing.TB, env *testEnvironment) {
+	t.Helper()
+	rtest.OK(t, withTermStatus(t, env.gopts, func(ctx context.Context, gopts global.Options) error {
+		printer := progress.NewTerminalPrinter(gopts.JSON, gopts.Verbosity, gopts.Term)
+		_, repo, unlock, err := openWithExclusiveLock(ctx, gopts, false, printer)
+		rtest.OK(t, err)
+		defer unlock()
+
+		var treeID restic.ID
+		rtest.OK(t, repo.WithBlobUploader(ctx, func(ctx context.Context, uploader restic.BlobSaverWithAsync) error {
+			treeID = data.TestSaveNodes(t, ctx, uploader, []*data.Node{
+				{Name: "dir", Type: data.NodeTypeDir},
+			})
+			return nil
+		}))
+
+		sn, err := data.NewSnapshot([]string{"/nil-subtree"}, []string{"test"}, "foo", time.Now())
+		rtest.OK(t, err)
+		sn.Tree = &treeID
+		_, err = data.SaveSnapshot(ctx, repo, sn)
+		return err
+	}))
+}
+
+func TestRepairSnapshotsNilTree(t *testing.T) {
+	env, cleanup := withTestEnvironment(t)
+	defer cleanup()
+
+	testRunInit(t, env.gopts)
+	testSaveNilTreeSnapshot(t, env)
+
+	// a snapshot without a tree reference is dropped like an empty snapshot
+	err := withTermStatus(t, env.gopts, func(ctx context.Context, gopts global.Options) error {
+		return runRepairSnapshots(ctx, gopts, RepairOptions{DryRun: true}, nil, gopts.Term)
+	})
+	rtest.OK(t, err)
+	testListSnapshots(t, env.gopts, 1)
+
+	err = withTermStatus(t, env.gopts, func(ctx context.Context, gopts global.Options) error {
+		return runRepairSnapshots(ctx, gopts, RepairOptions{}, nil, gopts.Term)
+	})
+	rtest.OK(t, err)
+	testListSnapshots(t, env.gopts, 0)
+}
+
+func TestRepairSnapshotsNilSubtree(t *testing.T) {
+	env, cleanup := withTestEnvironment(t)
+	defer cleanup()
+
+	testRunInit(t, env.gopts)
+	testSaveNilSubtreeSnapshot(t, env)
+
+	// a directory node without a subtree reference must not crash the repair;
+	// the broken directory is replaced and the old snapshot removed
+	err := withTermStatus(t, env.gopts, func(ctx context.Context, gopts global.Options) error {
+		return runRepairSnapshots(ctx, gopts, RepairOptions{Forget: true}, nil, gopts.Term)
+	})
+	rtest.OK(t, err)
+	testListSnapshots(t, env.gopts, 1)
+	_, _, err = testRunCheckOutput(t, env.gopts, false)
+	rtest.OK(t, err)
 }

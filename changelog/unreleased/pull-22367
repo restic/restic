@@ -1,0 +1,9 @@
+Bugfix: Drop snapshots without a tree reference instead of crashing
+
+The `repair snapshots` command could crash with a nil pointer dereference
+when the repository contains a snapshot without a tree reference, for example
+due to repository corruption.
+
+Restic now drops such snapshots like empty snapshots instead of crashing.
+
+https://github.com/restic/restic/pull/22367
