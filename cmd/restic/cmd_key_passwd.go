@@ -78,7 +78,7 @@ func changePassword(ctx context.Context, repo *repository.Repository, gopts glob
 	}
 	oldID := repo.KeyID()
 
-	err = switchToNewKeyAndRemoveIfBroken(ctx, repo, id, pw)
+	err = switchToNewKeyAndRemoveIfBroken(ctx, repo, id, pw, printer)
 	if err != nil {
 		return err
 	}

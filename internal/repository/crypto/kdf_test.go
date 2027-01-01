@@ -36,6 +36,26 @@ func TestClampParams(t *testing.T) {
 	}
 }
 
+func TestIsBelowMinimum(t *testing.T) {
+	tests := []struct {
+		name   string
+		params Params
+		want   bool
+	}{
+		{"at minimum", Params{N: minKDFN, R: kdfR, P: 1}, false},
+		{"below minimum memory", Params{N: minKDFN / 2, R: kdfR, P: 1}, true},
+		{"well above minimum", Params{N: 2 * minKDFN, R: kdfR, P: 8}, false},
+		{"invalid zero params", Params{N: 0, R: 0, P: 0}, true},
+		{"weak but valid", Params{N: 128, R: kdfR, P: 1}, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rtest.Equals(t, tt.want, IsBelowMinimum(tt.params))
+		})
+	}
+}
+
 func TestValidateParams(t *testing.T) {
 	tests := []struct {
 		name    string

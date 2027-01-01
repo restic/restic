@@ -396,7 +396,7 @@ func decryptRepository(ctx context.Context, s *repository.Repository, gopts *Opt
 			continue
 		}
 
-		err = s.SearchKey(ctx, gopts.Password, maxKeys, gopts.KeyHint)
+		err = s.SearchKey(ctx, gopts.Password, maxKeys, gopts.KeyHint, printer)
 		if err != nil && passwordTriesLeft > 1 {
 			gopts.Password = ""
 			printer.E("%s. Try again", err)

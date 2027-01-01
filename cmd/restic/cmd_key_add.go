@@ -82,7 +82,7 @@ func addKey(ctx context.Context, repo *repository.Repository, gopts global.Optio
 		return errors.Fatalf("creating new key failed: %v", err)
 	}
 
-	err = switchToNewKeyAndRemoveIfBroken(ctx, repo, id, pw)
+	err = switchToNewKeyAndRemoveIfBroken(ctx, repo, id, pw, printer)
 	if err != nil {
 		return err
 	}
@@ -130,10 +130,10 @@ func getNewPassword(ctx context.Context, gopts global.Options, newPasswordFile s
 		"enter password again: ")
 }
 
-func switchToNewKeyAndRemoveIfBroken(ctx context.Context, repo *repository.Repository, key *repository.Key, pw string) error {
+func switchToNewKeyAndRemoveIfBroken(ctx context.Context, repo *repository.Repository, key *repository.Key, pw string, printer restic.Printer) error {
 	// Verify new key to make sure it really works. A broken key can render the
 	// whole repository inaccessible
-	err := repo.SearchKey(ctx, pw, 0, key.ID().String())
+	err := repo.SearchKey(ctx, pw, 0, key.ID().String(), printer)
 	if err != nil {
 		// the key is invalid, try to remove it
 		_ = repository.RemoveKey(ctx, repo, key.ID())

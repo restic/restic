@@ -600,7 +600,7 @@ func TestOpenKeyShortData(t *testing.T) {
 		h := backend.Handle{Type: backend.KeyFile, Name: id.String()}
 		rtest.OK(t, be.Save(context.TODO(), h, backend.NewByteReader(buf, be.Hasher())))
 
-		_, err = openKey(context.TODO(), repo, id, "geheim")
+		_, err = openKey(context.TODO(), repo, id, "geheim", restic.NewNoopPrinter())
 		rtest.Assert(t, err != nil, "expected an error for key data of length %d", len(data))
 		rtest.Assert(t, strings.Contains(err.Error(), "too short"),
 			"expected a 'too short' error, got %v", err)
@@ -628,13 +628,13 @@ func TestSearchKeySkipsInvalidKeyFile(t *testing.T) {
 
 	repo.be = prefixListBackend{Backend: repo.be, first: []string{hostileID.String(), garbageID.String()}}
 
-	key, err := searchKey(context.TODO(), repo, rtest.TestPassword, 0, "")
+	key, err := searchKey(context.TODO(), repo, rtest.TestPassword, 0, "", restic.NewNoopPrinter())
 	rtest.OK(t, err)
 	rtest.Assert(t, key != nil, "valid key was not found")
 
-	_, err = openKey(context.TODO(), repo, hostileID, rtest.TestPassword)
+	_, err = openKey(context.TODO(), repo, hostileID, rtest.TestPassword, restic.NewNoopPrinter())
 	rtest.Assert(t, errors.Is(err, ErrInvalidKey), "hostile key: %v", err)
-	_, err = openKey(context.TODO(), repo, garbageID, rtest.TestPassword)
+	_, err = openKey(context.TODO(), repo, garbageID, rtest.TestPassword, restic.NewNoopPrinter())
 	rtest.Assert(t, errors.Is(err, ErrInvalidKey), "garbage key: %v", err)
 }
 

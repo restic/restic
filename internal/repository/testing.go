@@ -137,7 +137,7 @@ func TestOpenBackend(t testing.TB, be backend.Backend) *Repository {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = repo.SearchKey(context.TODO(), test.TestPassword, 10, "")
+	err = repo.SearchKey(context.TODO(), test.TestPassword, 10, "", restic.NewNoopPrinter())
 	if err != nil {
 		t.Fatal(err)
 	}

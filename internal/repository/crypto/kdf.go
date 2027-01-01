@@ -100,6 +100,11 @@ func clampParams(p Params) Params {
 	return p
 }
 
+// IsBelowMinimum is used to warn about weak existing key files.
+func IsBelowMinimum(p Params) bool {
+	return p.N < minKDFN
+}
+
 // validateParams enforces upper bounds that simple-scrypt's Params.Check
 // does not cover, preventing DoS from hostile key files. Minimum strength
 // is NOT checked — old repositories with weaker parameters must remain

@@ -65,7 +65,7 @@ const (
 )
 
 // openKey tries do decrypt the key specified by name with the given password.
-func openKey(ctx context.Context, s *Repository, id restic.ID, password string) (*Key, error) {
+func openKey(ctx context.Context, s *Repository, id restic.ID, password string, printer restic.Printer) (*Key, error) {
 	if key, ok := testKeyInjection.Load(id); ok {
 		return &Key{
 			master: key.(*crypto.Key),
@@ -120,6 +120,11 @@ func openKey(ctx context.Context, s *Repository, id restic.ID, password string) 
 		return nil, fmt.Errorf("invalid key for repository: %w", ErrInvalidKey)
 	}
 
+	if crypto.IsBelowMinimum(params) {
+		printer.PT("Warning: key %v uses weak KDF parameters (N=%d, r=%d, p=%d).", id, k.N, k.R, k.P)
+		printer.PT("Consider running `restic key passwd` to upgrade to stronger parameters.")
+	}
+
 	return k, nil
 }
 
@@ -127,14 +132,14 @@ func openKey(ctx context.Context, s *Repository, id restic.ID, password string) 
 // given password. If none could be found, ErrNoKeyFound is returned. When
 // maxKeys is reached, ErrMaxKeysReached is returned. When setting maxKeys to
 // zero, all keys in the repo are checked.
-func searchKey(ctx context.Context, s *Repository, password string, maxKeys int, keyHint string) (k *Key, err error) {
+func searchKey(ctx context.Context, s *Repository, password string, maxKeys int, keyHint string, printer restic.Printer) (k *Key, err error) {
 	checked := 0
 
 	if len(keyHint) > 0 {
 		id, err := restic.Find(ctx, s, restic.KeyFile, keyHint)
 
 		if err == nil {
-			key, err := openKey(ctx, s, id, password)
+			key, err := openKey(ctx, s, id, password, printer)
 
 			if err == nil {
 				debug.Log("successfully opened hinted key %v", id)
@@ -158,7 +163,7 @@ func searchKey(ctx context.Context, s *Repository, password string, maxKeys int,
 		}
 
 		debug.Log("trying key %q", id.String())
-		key, err := openKey(ctx, s, id, password)
+		key, err := openKey(ctx, s, id, password, printer)
 		if err != nil {
 			debug.Log("key %v returned error %v", id.String(), err)
 
