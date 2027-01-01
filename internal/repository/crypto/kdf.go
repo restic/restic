@@ -24,6 +24,11 @@ const (
 	// With r=8: V array = 1024*N bytes, B array = 1024*p bytes.
 	maxKDFN  = 131072 // V array ≤ 128 MiB
 	maxKDFPB = 16384  // B array ≤ 16 MiB
+
+	// minKDFN gives a 16 MiB V array for new keys (~half Raspi 4 speed).
+	minKDFN = 16384
+	// maxKDFP caps p for new keys; validation allows up to maxKDFPB.
+	maxKDFP = 128
 )
 
 // ErrInvalidParams is returned when scrypt parameters are outside the limits
@@ -59,16 +64,40 @@ func Calibrate(timeout time.Duration, memory int) (Params, error) {
 		SaltLen: sscrypt.DefaultParams.SaltLen,
 	}
 
-	params, err := sscrypt.Calibrate(timeout, memory, defaultParams)
+	// simple-scrypt uses strict less-than for the memory budget; +1 MiB
+	// allows an exact power-of-two budget to select that power of two.
+	params, err := sscrypt.Calibrate(timeout, memory+1, defaultParams)
 	if err != nil {
 		return DefaultKDFParams, errors.Wrap(err, "scrypt.Calibrate")
 	}
 
-	return Params{
+	return clampParams(Params{
 		N: params.N,
 		R: params.R,
 		P: params.P,
-	}, nil
+	}), nil
+}
+
+// clampParams enforces bounds on calibration results for new keys.
+// Below minKDFN, N and p are reset together: the buffer was calibrated
+// for that smaller size, so the original p is meaningless.
+func clampParams(p Params) Params {
+	p.R = kdfR
+	if p.N < minKDFN {
+		p.N = minKDFN
+		p.P = 1
+		return p
+	}
+	if p.N > maxKDFN {
+		panic("calibrate and maxKDFN are out of sync")
+	}
+	if p.P > maxKDFP {
+		p.P = maxKDFP
+	}
+	if p.P < 1 {
+		panic("invalid p value generated")
+	}
+	return p
 }
 
 // validateParams enforces upper bounds that simple-scrypt's Params.Check

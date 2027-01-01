@@ -10,10 +10,30 @@ import (
 
 func TestCalibrate(t *testing.T) {
 	params, err := Calibrate(25*time.Millisecond, 50)
-	if err != nil {
-		t.Fatal(err)
-	}
+	rtest.OK(t, err)
+	rtest.Assert(t, params.N >= minKDFN && params.N <= maxKDFN,
+		"calibrated N=%d outside [%d, %d] for %+v", params.N, minKDFN, maxKDFN, params)
+	rtest.Assert(t, params.P >= 1 && params.P <= maxKDFP && params.R == kdfR && params.N&(params.N-1) == 0,
+		"unexpected parameters %+v", params)
 	t.Logf("testing calibrate, params after: %v", params)
+}
+
+func TestClampParams(t *testing.T) {
+	tests := []struct {
+		name string
+		in   Params
+		want Params
+	}{
+		{"below min N resets to floor", Params{N: 16, R: 8, P: 40}, Params{N: minKDFN, R: kdfR, P: 1}},
+		{"within bounds kept", Params{N: 1 << 15, R: 8, P: 8}, Params{N: 1 << 15, R: kdfR, P: 8}},
+		{"above max P clamped", Params{N: 1 << 15, R: 8, P: maxKDFP + 50}, Params{N: 1 << 15, R: kdfR, P: maxKDFP}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rtest.Equals(t, tt.want, clampParams(tt.in))
+		})
+	}
 }
 
 func TestValidateParams(t *testing.T) {
