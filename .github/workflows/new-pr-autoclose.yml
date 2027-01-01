@@ -26,7 +26,9 @@ jobs:
         env:
           GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
         run: |
-          echo "value=$(gh api repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }} --jq '.author_association')" >> "$GITHUB_OUTPUT"
+          association=$(gh api repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }} --jq '.author_association')
+          echo "Author association: $association"
+          echo "value=$association" >> "$GITHUB_OUTPUT"
       # FIRST_TIME_CONTRIBUTOR: author has no merged PR in this repository yet.
       # FIRST_TIMER: author has no prior contributions on GitHub at all.
       - name: Close pull request
