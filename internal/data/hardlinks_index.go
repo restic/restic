@@ -20,6 +20,13 @@ func newHardlinkKey(node *Node) hardlinkKey {
 	}
 }
 
+// hardlinkCandidate reports whether node can be a member of a hard link
+// group: inode 0 is used as invalid value and a node with at most one link
+// cannot have hard links.
+func hardlinkCandidate(node *Node) bool {
+	return node.Inode != 0 && node.Links > 1
+}
+
 // hardlinkEntry keeps the first node stored for a key.
 type hardlinkEntry[T any] struct {
 	node  Node
@@ -41,10 +48,10 @@ func NewHardlinkIndex[T any]() *HardlinkIndex[T] {
 	}
 }
 
-// Add adds a link to the index.
+// Add adds a link to the index if node is a hard link candidate and its key
+// is not yet present.
 func (idx *HardlinkIndex[T]) Add(node *Node, value T) {
-	if node.Inode == 0 {
-		// inode 0 is used as invalid value and thus must not be added to the hardlink index
+	if !hardlinkCandidate(node) {
 		return
 	}
 
@@ -58,15 +65,18 @@ func (idx *HardlinkIndex[T]) Add(node *Node, value T) {
 	}
 }
 
-// LookupEqual returns the value stored for node's key and whether the stored
-// node equals node; false if the key is absent or the nodes differ, e.g. after
-// inode reuse during backup.
+// LookupEqual returns the value stored for node's key if a matching node
+// was found; the second return value is false if no match was found.
 func (idx *HardlinkIndex[T]) LookupEqual(node *Node) (T, bool) {
+	var zero T
+	if !hardlinkCandidate(node) {
+		return zero, false
+	}
+
 	idx.m.Lock()
 	defer idx.m.Unlock()
 	entry, ok := idx.index[newHardlinkKey(node)]
 	if !ok {
-		var zero T
 		return zero, false
 	}
 

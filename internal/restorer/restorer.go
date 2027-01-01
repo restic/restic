@@ -421,16 +421,12 @@ func (res *Restorer) RestoreTo(ctx context.Context, dst string) (uint64, error) 
 				return nil
 			}
 
-			if node.Links > 1 {
-				if _, equal := idx.LookupEqual(node); equal {
-					// a hardlinked file does not increase the restore size
-					res.opts.Progress.AddFile(0)
-					return nil
-				}
-				// Add keeps the first node for a key; mismatches are restored
-				// as separate files below.
-				idx.Add(node, location)
+			if _, equal := idx.LookupEqual(node); equal {
+				// a hardlinked file does not increase the restore size
+				res.opts.Progress.AddFile(0)
+				return nil
 			}
+			idx.Add(node, location)
 
 			buf, err = res.withOverwriteCheck(ctx, node, target, location, false, buf, func(updateMetadataOnly bool, matches *fileState) error {
 				if updateMetadataOnly {
@@ -481,13 +477,11 @@ func (res *Restorer) RestoreTo(ctx context.Context, dst string) (uint64, error) 
 				return err
 			}
 
-			if node.Links > 1 {
-				if hardlinkTarget, equal := idx.LookupEqual(node); equal && hardlinkTarget != location {
-					_, err := res.withOverwriteCheck(ctx, node, target, location, true, nil, func(_ bool, _ *fileState) error {
-						return res.restoreHardlinkAt(node, filerestorer.targetPath(hardlinkTarget), target, location)
-					})
-					return err
-				}
+			if hardlinkTarget, equal := idx.LookupEqual(node); equal && hardlinkTarget != location {
+				_, err := res.withOverwriteCheck(ctx, node, target, location, true, nil, func(_ bool, _ *fileState) error {
+					return res.restoreHardlinkAt(node, filerestorer.targetPath(hardlinkTarget), target, location)
+				})
+				return err
 			}
 
 			if _, ok := res.hasRestoredFile(location); ok {

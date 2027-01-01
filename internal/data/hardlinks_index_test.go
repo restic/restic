@@ -55,6 +55,31 @@ func TestHardlinkIndexInodeZero(t *testing.T) {
 	rtest.Equals(t, equal, false)
 }
 
+func TestHardlinkIndexLinkCount(t *testing.T) {
+	ctime := time.Now()
+
+	// a node with at most one link is neither stored nor matched
+	idx := data.NewHardlinkIndex[string]()
+	single := testHardlinkNode("file1", 1, 2, ctime)
+	single.Links = 1
+	idx.Add(single, "location")
+	_, equal := idx.LookupEqual(single)
+	rtest.Equals(t, equal, false)
+
+	// this also holds if a hard-linked node with the same key exists
+	idx = data.NewHardlinkIndex[string]()
+	linked := testHardlinkNode("file1", 1, 2, ctime)
+	idx.Add(linked, "location")
+	other := testHardlinkNode("file2", 1, 2, ctime)
+	other.Links = 1
+	idx.Add(other, "other")
+	_, equal = idx.LookupEqual(other)
+	rtest.Equals(t, equal, false)
+	value, equal := idx.LookupEqual(linked)
+	rtest.Equals(t, equal, true)
+	rtest.Equals(t, value, "location")
+}
+
 func TestHardlinkIndexAddKeepsFirstNode(t *testing.T) {
 	ctime := time.Now()
 	idx := data.NewHardlinkIndex[string]()

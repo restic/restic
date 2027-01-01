@@ -303,7 +303,7 @@ func statsWalkTree(repo restic.Loader, opts StatsOptions, stats *statsContainer,
 			// will still be restored
 			stats.TotalFileCount++
 
-			if node.Links <= 1 || node.Type == data.NodeTypeDir {
+			if node.Type == data.NodeTypeDir {
 				stats.TotalSize += node.Size
 			} else {
 				// count hardlinked files only once
