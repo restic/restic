@@ -1,0 +1,10 @@
+Bugfix: Report a failed pack listing in `check` instead of missing packs
+
+When listing the pack files failed, `restic check` did not return the error
+from `check all packs` and instead reported every pack referenced in the index
+as missing. It then suggested running `restic repair packs` and
+`restic repair snapshots --forget`, which could remove healthy data after a
+transient backend error. The listing error is now reported on its own and no
+pack metadata errors are emitted in that case.
+
+https://github.com/restic/restic/issues/22361
