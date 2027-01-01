@@ -1,0 +1,15 @@
+Enhancement: Skip directory entries with invalid names in `dump`
+
+The `restore` command skips directory entries whose name cannot be used as a
+single file name on the current platform, for example `..` or a name that
+contains a path separator, and reports an error. A backup does not contain
+such names unless it is restored on a different platform, but a damaged
+repository can. The `dump` command did not check the names and wrote such
+entries to the tar or zip archive at a path derived from the name, which
+could be outside of the dumped folder.
+
+The `dump` command now skips these entries, reports an error for each of them
+and exits with a non-zero exit code. Both commands now also reject names that
+contain a NUL byte.
+
+https://github.com/restic/restic/pull/22343

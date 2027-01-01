@@ -202,11 +202,10 @@ func (res *Restorer) traverseTreeInner(ctx context.Context, target, location str
 
 		// ensure that the node name does not contain anything that refers to a
 		// top-level directory.
-		nodeName := filepath.Base(filepath.Join(string(filepath.Separator), node.Name))
-		if nodeName != node.Name {
+		if !data.IsValidNodeName(node.Name) {
 			// force disable deletion to prevent unexpected behavior
 			res.opts.Delete = false
-			debug.Log("node %q has invalid name %q", node.Name, nodeName)
+			debug.Log("node has invalid name %q", node.Name)
 			err := res.sanitizeError(location, errors.Errorf("invalid child node name %q", node.Name))
 			if err != nil {
 				return nil, hasRestored, err
@@ -214,8 +213,8 @@ func (res *Restorer) traverseTreeInner(ctx context.Context, target, location str
 			continue
 		}
 
-		nodeTarget := filepath.Join(target, nodeName)
-		nodeLocation := filepath.Join(location, nodeName)
+		nodeTarget := filepath.Join(target, node.Name)
+		nodeLocation := filepath.Join(location, node.Name)
 
 		if target == nodeTarget || !fs.HasPathPrefix(target, nodeTarget) {
 			debug.Log("target: %v %v", target, nodeTarget)

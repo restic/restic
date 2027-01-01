@@ -10,6 +10,7 @@ import (
 	"io"
 	"iter"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"github.com/restic/restic/internal/errors"
@@ -96,6 +97,15 @@ func EnforceTreeOrder(tree TreeNodeIterator) TreeNodeIterator {
 			}
 		}
 	}
+}
+
+// IsValidNodeName reports whether name is usable as the name of a single
+// directory entry on the current platform. Names that are empty, "." or "..",
+// or that contain a path separator or a NUL byte are not valid.
+func IsValidNodeName(name string) bool {
+	sep := string(filepath.Separator)
+	return filepath.Base(filepath.Join(sep, name)) == name && name != sep &&
+		!strings.ContainsRune(name, 0)
 }
 
 func (t *treeIterator) init() error {
