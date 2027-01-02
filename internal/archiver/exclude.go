@@ -19,10 +19,23 @@ import (
 // should be excluded (rejected) from the backup.
 type RejectByNameFunc func(path string) bool
 
-// RejectFunc is a function that takes a filename and os.FileInfo of a
-// file that would be included in the backup. The function returns true if it
-// should be excluded (rejected) from the backup.
-type RejectFunc func(path string, fi *fs.ExtendedFileInfo, fs fs.FS) bool
+// RejectResult describes whether an item (or only its contents) should be rejected.
+type RejectResult uint8
+
+const (
+	// RejectNone indicates the item and its contents should not be rejected.
+	RejectNone RejectResult = iota
+	// RejectItem indicates the item itself (and any contents) should be excluded.
+	RejectItem
+	// RejectContents indicates a directory should be kept as an empty directory
+	// without reading or traversing its contents.
+	RejectContents
+)
+
+// RejectFunc is a function that takes a filename and ExtendedFileInfo of a
+// file that would be included in the backup, and returns whether the item
+// (or only its contents) should be excluded (rejected) from the backup.
+type RejectFunc func(path string, fi *fs.ExtendedFileInfo, fs fs.FS) RejectResult
 
 func CombineRejectByNames(funcs []RejectByNameFunc) SelectByNameFunc {
 	return func(item string) bool {
@@ -36,13 +49,17 @@ func CombineRejectByNames(funcs []RejectByNameFunc) SelectByNameFunc {
 }
 
 func CombineRejects(funcs []RejectFunc) SelectFunc {
-	return func(item string, fi *fs.ExtendedFileInfo, fs fs.FS) bool {
+	return func(item string, fi *fs.ExtendedFileInfo, fs fs.FS) SelectResult {
+		res := SelectInclude
 		for _, reject := range funcs {
-			if reject(item, fi, fs) {
-				return false
+			switch reject(item, fi, fs) {
+			case RejectItem:
+				return SelectExclude
+			case RejectContents:
+				res = SelectExcludeContents
 			}
 		}
-		return true
+		return res
 	}
 }
 
@@ -105,8 +122,11 @@ func RejectIfPresent(excludeFileSpec string, warnf func(msg string, args ...any)
 	}
 	debug.Log("using %q as exclusion tagfile", tf)
 	rc := newRejectionCache()
-	return func(filename string, _ *fs.ExtendedFileInfo, fs fs.FS) bool {
-		return isExcludedByFile(filename, tf, tc, rc, fs, warnf)
+	return func(filename string, _ *fs.ExtendedFileInfo, fs fs.FS) RejectResult {
+		if isExcludedByFile(filename, tf, tc, rc, fs, warnf) {
+			return RejectItem
+		}
+		return RejectNone
 	}, nil
 }
 
@@ -254,7 +274,7 @@ func RejectByDevice(samples []string, filesystem fs.FS) (RejectFunc, error) {
 	}
 	debug.Log("allowed devices: %v\n", deviceMap)
 
-	return func(item string, fi *fs.ExtendedFileInfo, fs fs.FS) bool {
+	return func(item string, fi *fs.ExtendedFileInfo, fs fs.FS) RejectResult {
 		allowed, err := deviceMap.IsAllowed(fs.Clean(item), fi.DeviceID, fs)
 		if err != nil {
 			// this should not happen
@@ -263,12 +283,12 @@ func RejectByDevice(samples []string, filesystem fs.FS) (RejectFunc, error) {
 
 		if allowed {
 			// accept item
-			return false
+			return RejectNone
 		}
 
 		// reject everything except directories
 		if !fi.Mode.IsDir() {
-			return true
+			return RejectItem
 		}
 
 		// special case: make sure we keep mountpoints (directories which
@@ -280,57 +300,58 @@ func RejectByDevice(samples []string, filesystem fs.FS) (RejectFunc, error) {
 		if err != nil {
 			debug.Log("item %v: error running lstat() on parent directory: %v", item, err)
 			// if in doubt, reject
-			return true
+			return RejectItem
 		}
 
 		parentAllowed, err := deviceMap.IsAllowed(parentDir, parentFI.DeviceID, fs)
 		if err != nil {
 			debug.Log("item %v: error checking parent directory: %v", item, err)
 			// if in doubt, reject
-			return true
+			return RejectItem
 		}
 
 		if parentAllowed {
-			// we found a mount point, so accept the directory
-			return false
+			// we found a mount point, so keep the empty directory without
+			// traversing into its contents
+			return RejectContents
 		}
 
 		// reject everything else
-		return true
+		return RejectItem
 	}, nil
 }
 
 func RejectBySize(maxSize int64) (RejectFunc, error) {
-	return func(item string, fi *fs.ExtendedFileInfo, _ fs.FS) bool {
+	return func(item string, fi *fs.ExtendedFileInfo, _ fs.FS) RejectResult {
 		// directory will be ignored
 		if fi.Mode.IsDir() {
-			return false
+			return RejectNone
 		}
 
 		filesize := fi.Size
 		if filesize > maxSize {
 			debug.Log("file %s is oversize: %d", item, filesize)
-			return true
+			return RejectItem
 		}
 
-		return false
+		return RejectNone
 	}, nil
 }
 
 // RejectCloudFiles returns a func which rejects files which are online-only cloud files
 func RejectCloudFiles(warnf func(msg string, args ...any)) (RejectFunc, error) {
-	return func(item string, fi *fs.ExtendedFileInfo, _ fs.FS) bool {
+	return func(item string, fi *fs.ExtendedFileInfo, _ fs.FS) RejectResult {
 		recall, err := fi.RecallOnDataAccess()
 		if err != nil {
 			warnf("item %q: error checking online-only status: %v", item, err)
-			return false
+			return RejectNone
 		}
 
 		if recall {
 			debug.Log("rejecting online-only cloud file %s", item)
-			return true
+			return RejectItem
 		}
 
-		return false
+		return RejectNone
 	}, nil
 }

@@ -25,9 +25,21 @@ import (
 // dirs). If false is returned, files are ignored and dirs are not even walked.
 type SelectByNameFunc func(item string) bool
 
-// SelectFunc returns true for all items that should be included (files and
-// dirs). If false is returned, files are ignored and dirs are not even walked.
-type SelectFunc func(item string, fi *fs.ExtendedFileInfo, fs fs.FS) bool
+// SelectResult describes whether an item and its contents should be included.
+type SelectResult uint8
+
+const (
+	// SelectExclude excludes the item completely (files are ignored and dirs are not walked).
+	SelectExclude SelectResult = iota
+	// SelectInclude includes the item and (for directories) traverses its contents.
+	SelectInclude
+	// SelectExcludeContents includes a directory itself as an empty directory
+	// without reading or traversing its contents.
+	SelectExcludeContents
+)
+
+// SelectFunc returns how an item (file or dir) should be handled.
+type SelectFunc func(item string, fi *fs.ExtendedFileInfo, fs fs.FS) SelectResult
 
 // ErrorFunc is called when an error during archiving occurs. When nil is
 // returned, the archiver continues, otherwise it aborts and passes the error
@@ -180,7 +192,7 @@ func New(repo archiverRepo, filesystem fs.FS, opts Options) *Archiver {
 	arch := &Archiver{
 		Repo:         repo,
 		SelectByName: func(_ string) bool { return true },
-		Select:       func(_ string, _ *fs.ExtendedFileInfo, _ fs.FS) bool { return true },
+		Select:       func(_ string, _ *fs.ExtendedFileInfo, _ fs.FS) SelectResult { return SelectInclude },
 		FS:           filesystem,
 		Options:      opts.applyDefaults(),
 
@@ -514,10 +526,14 @@ func (arch *Archiver) save(ctx context.Context, snPath, target string, previous 
 		// ignore if file disappeared since it was returned by readdir
 		return filterError(filterNotExist(err))
 	}
-	if !explicit && !arch.Select(abstarget, fi, arch.FS) {
-		debug.Log("%v is excluded", target)
-		arch.ExcludedItem(abstarget)
-		return futureNode{}, true, nil
+	selectRes := SelectInclude
+	if !explicit {
+		selectRes = arch.Select(abstarget, fi, arch.FS)
+		if selectRes == SelectExclude {
+			debug.Log("%v is excluded", target)
+			arch.ExcludedItem(abstarget)
+			return futureNode{}, true, nil
+		}
 	}
 
 	switch {
@@ -591,6 +607,23 @@ func (arch *Archiver) save(ctx context.Context, snPath, target string, previous 
 		debug.Log("  %v dir", target)
 
 		snItem := snPath + "/"
+		complete := func(node *data.Node, stats ItemStats) {
+			arch.trackItem(snItem, previous, node, stats, time.Since(start))
+		}
+
+		if selectRes == SelectExcludeContents {
+			debug.Log("  %v dir contents excluded", target)
+			node, err := arch.nodeFromFileInfo(snPath, target, meta, false)
+			if err != nil {
+				return futureNode{}, false, err
+			}
+			if node.Type != data.NodeTypeDir {
+				return futureNode{}, false, fmt.Errorf("directory %q changed type, refusing to archive", snPath)
+			}
+			fn = arch.treeSaver.Save(ctx, snPath, target, node, nil, complete)
+			break
+		}
+
 		oldSubtree, err := arch.loadSubtree(ctx, previous)
 		if err != nil {
 			err = arch.error(abstarget, err)
@@ -599,10 +632,7 @@ func (arch *Archiver) save(ctx context.Context, snPath, target string, previous 
 			return futureNode{}, false, err
 		}
 
-		fn, err = arch.saveDir(ctx, snPath, target, meta, oldSubtree,
-			func(node *data.Node, stats ItemStats) {
-				arch.trackItem(snItem, previous, node, stats, time.Since(start))
-			})
+		fn, err = arch.saveDir(ctx, snPath, target, meta, oldSubtree, complete)
 		if err != nil {
 			debug.Log("SaveDir for %v returned error: %v", snPath, err)
 			return futureNode{}, false, err

@@ -24,7 +24,7 @@ func NewScanner(filesystem fs.FS) *Scanner {
 	return &Scanner{
 		FS:           filesystem,
 		SelectByName: func(_ string) bool { return true },
-		Select:       func(_ string, _ *fs.ExtendedFileInfo, _ fs.FS) bool { return true },
+		Select:       func(_ string, _ *fs.ExtendedFileInfo, _ fs.FS) SelectResult { return SelectInclude },
 		Error:        func(_ string, err error) error { return err },
 		Result:       func(_ string, _ ScanStats) {},
 	}
@@ -114,8 +114,12 @@ func (s *Scanner) scan(ctx context.Context, stats ScanStats, target string, expl
 	}
 
 	// run remaining select functions that require file information
-	if !explicit && !s.Select(target, fi, s.FS) {
-		return stats, nil
+	selectRes := SelectInclude
+	if !explicit {
+		selectRes = s.Select(target, fi, s.FS)
+		if selectRes == SelectExclude {
+			return stats, nil
+		}
 	}
 
 	switch {
@@ -123,16 +127,18 @@ func (s *Scanner) scan(ctx context.Context, stats ScanStats, target string, expl
 		stats.Files++
 		stats.Bytes += uint64(fi.Size)
 	case fi.Mode.IsDir():
-		names, err := fs.Readdirnames(s.FS, target, fs.O_NOFOLLOW)
-		if err != nil {
-			return stats, s.Error(target, err)
-		}
-		sort.Strings(names)
-
-		for _, name := range names {
-			stats, err = s.scan(ctx, stats, s.FS.Join(target, name), false)
+		if selectRes != SelectExcludeContents {
+			names, err := fs.Readdirnames(s.FS, target, fs.O_NOFOLLOW)
 			if err != nil {
-				return stats, err
+				return stats, s.Error(target, err)
+			}
+			sort.Strings(names)
+
+			for _, name := range names {
+				stats, err = s.scan(ctx, stats, s.FS.Join(target, name), false)
+				if err != nil {
+					return stats, err
+				}
 			}
 		}
 		stats.Dirs++
