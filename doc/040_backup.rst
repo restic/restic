@@ -648,7 +648,13 @@ the ``/restic`` folder, you could use the following command:
 By default, the ``diff`` command only lists differences in file contents.
 The flag ``--metadata`` shows changes to file metadata, too.
 
-The characters left of the file path show what has changed for this file:
+Use ``--sizes`` to show the size in bytes between the change indicator and the
+path. Restic uses the file size from the second snapshot for added or changed
+files and from the first snapshot for removed files. Directories and other
+non-file entries show zero. These are full file sizes, so they can differ
+from the amount of data added to the repository after deduplication.
+
+The characters at the start of each line show what has changed for this file:
 
 +-------+-----------------------+
 | ``+`` | added                 |
