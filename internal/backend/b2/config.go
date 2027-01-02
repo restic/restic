@@ -9,6 +9,7 @@ import (
 	"github.com/restic/restic/internal/backend"
 	"github.com/restic/restic/internal/errors"
 	"github.com/restic/restic/internal/options"
+	"github.com/restic/restic/internal/textfile"
 )
 
 // Config contains all configuration necessary to connect to an b2 compatible
@@ -16,6 +17,7 @@ import (
 type Config struct {
 	AccountID string
 	Key       options.SecretString
+	KeyFile   string
 	Bucket    string
 	Prefix    string
 
@@ -92,4 +94,26 @@ func (cfg *Config) ApplyEnvironment(prefix string) {
 	if cfg.Key.String() == "" {
 		cfg.Key = options.NewSecretString(os.Getenv(prefix + "B2_ACCOUNT_KEY"))
 	}
+	if cfg.KeyFile == "" {
+		cfg.KeyFile = os.Getenv(prefix + "B2_ACCOUNT_KEY_FILE")
+	}
+}
+
+func (cfg *Config) resolveKey() error {
+	if cfg.KeyFile == "" {
+		return nil
+	}
+	if cfg.Key.String() != "" {
+		return errors.Fatalf("unable to open B2 backend: both $B2_ACCOUNT_KEY and $B2_ACCOUNT_KEY_FILE are set")
+	}
+	s, err := textfile.Read(cfg.KeyFile)
+	if err != nil {
+		return errors.Fatalf("unable to read B2 account key file %q: %v", cfg.KeyFile, err)
+	}
+	key := strings.TrimSpace(string(s))
+	if key == "" {
+		return errors.Fatalf("unable to open B2 backend: key file %q is empty", cfg.KeyFile)
+	}
+	cfg.Key = options.NewSecretString(key)
+	return nil
 }

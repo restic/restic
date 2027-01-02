@@ -78,6 +78,7 @@ override the corresponding environment variables. For example, ``-r`` (or
 
     B2_ACCOUNT_ID                       Account ID or applicationKeyId for Backblaze B2
     B2_ACCOUNT_KEY                      Account Key or applicationKey for Backblaze B2
+    B2_ACCOUNT_KEY_FILE                 File containing Account Key or applicationKey for Backblaze B2
 
     GOOGLE_PROJECT_ID                   Project ID for Google Cloud Storage
     GOOGLE_APPLICATION_CREDENTIALS      Application Credentials for Google Cloud Storage (e.g. $HOME/.config/gs-secret-restic-key.json)

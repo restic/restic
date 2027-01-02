@@ -472,6 +472,9 @@ dashboard on the "Buckets" page when signed into your B2 account:
     $ export B2_ACCOUNT_ID=<MY_APPLICATION_KEY_ID>
     $ export B2_ACCOUNT_KEY=<MY_APPLICATION_KEY>
 
+Instead of passing the application key directly via ``B2_ACCOUNT_KEY``, you
+can also point ``B2_ACCOUNT_KEY_FILE`` to a file containing the key.
+
 To get application keys, a user can go to the App Keys section of the Backblaze
 account portal.  You must create a master application key first.  From there, you
 can generate a standard Application Key.  Please note that the Application Key
