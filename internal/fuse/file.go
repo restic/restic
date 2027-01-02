@@ -82,9 +82,16 @@ func (f *file) Open(ctx context.Context, _ *fuse.OpenRequest, _ *fuse.OpenRespon
 			return nil, ctx.Err()
 		}
 
-		size, found := f.root.repo.LookupBlobSize(restic.BlobHandle{Type: restic.DataBlob, ID: id})
-		if !found {
+		pbs := f.root.repo.LookupBlob(restic.BlobHandle{Type: restic.DataBlob, ID: id})
+		if len(pbs) == 0 {
 			return nil, errors.Errorf("id %v not found in repository", id)
+		}
+		size := pbs[0].PlaintextLength()
+		for _, pb := range pbs[1:] {
+			if pb.PlaintextLength() != size {
+				// the offsets of the blobs in the file cannot be derived from contradicting sizes
+				return nil, errors.Errorf("index contains different lengths for blob %v", id)
+			}
 		}
 
 		bytes += uint64(size)
