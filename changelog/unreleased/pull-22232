@@ -1,0 +1,11 @@
+Bugfix: Prevent crash in `backup` when a file read fails midway
+
+When reading a file failed midway during a backup and the error was treated
+as non-fatal, restic could crash while finishing the backup. In extremely rare
+cases, the resulting snapshot could also be missing data if another file
+deduplicated against a chunk whose upload was still in progress.
+
+Restic now waits for all pending uploads to complete before finishing the
+backup.
+
+https://github.com/restic/restic/pull/22232
