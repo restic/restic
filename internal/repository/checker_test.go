@@ -258,3 +258,40 @@ func TestCheckerWarmup(t *testing.T) {
 	rtest.Assert(t, len(wBackend.handlesToWarmup) > 0, "found no handles to warmup")
 	rtest.Equals(t, wBackend.handlesToWarmup, wBackend.handlesAwaited, "expected to wait for all cold handles")
 }
+
+// failingListBackend makes List fail for pack files, simulating a listing error
+// as it can happen for a backend with transient network or permission problems.
+type failingListBackend struct {
+	backend.Backend
+	err error
+}
+
+func (b *failingListBackend) List(ctx context.Context, t backend.FileType, fn func(backend.FileInfo) error) error {
+	if t == backend.PackFile {
+		return b.err
+	}
+	return b.Backend.List(ctx, t, fn)
+}
+
+// TestCheckerPacksListError verifies that a failed listing of the packs does not
+// report the healthy packs from the index as missing.
+func TestCheckerPacksListError(t *testing.T) {
+	listErr := errors.New("permission denied")
+	chkr := setupChecker(t, func(be backend.Backend) backend.Backend {
+		return &failingListBackend{Backend: be, err: listErr}
+	})
+
+	errs := collectErrors(context.TODO(), chkr.Packs)
+	rtest.Assert(t, len(errs) > 0, "expected the list error, got none")
+
+	foundListErr := false
+	for _, err := range errs {
+		var packErr *ErrPackMetadata
+		rtest.Assert(t, !errors.As(err, &packErr),
+			"a failed pack listing must not report pack metadata errors, got: %v", err)
+		if errors.Is(err, listErr) {
+			foundListErr = true
+		}
+	}
+	rtest.Assert(t, foundListErr, "expected the list error to be reported, got: %v", errs)
+}

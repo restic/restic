@@ -212,6 +212,7 @@ func (c *Checker) Packs(ctx context.Context, errChan chan<- error) {
 
 	if err != nil {
 		errChan <- err
+		return
 	}
 
 	for id, size := range packs {
