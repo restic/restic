@@ -4,7 +4,6 @@ FROM --platform=linux/amd64 restic/builder:latest AS helper
 
 ARG TARGETOS
 ARG TARGETARCH
-ARG GOTOOLCHAIN=go1.27.5
 
 COPY --chown=build . /restic
 RUN go run helpers/build-release-binaries/main.go --platform $TARGETOS/$TARGETARCH --skip-compress
