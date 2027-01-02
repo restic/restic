@@ -1,0 +1,7 @@
+Bugfix: Make `tag --set ""` remove all tags again
+
+Since restic 0.12.0, `restic tag --set ""` left the existing tags of the
+selected snapshots unchanged and reported that no snapshots were modified.
+Restic now removes all tags from the selected snapshots in this case.
+
+https://github.com/restic/restic/pull/22251

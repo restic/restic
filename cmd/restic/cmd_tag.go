@@ -77,12 +77,12 @@ type changedSnapshotsSummary struct {
 	ChangedSnapshots int    `json:"changed_snapshots"`
 }
 
-func changeTags(ctx context.Context, repo *repository.Repository, sn *data.Snapshot, setTags, addTags, removeTags []string, printFunc func(changedSnapshot)) (bool, error) {
+func changeTags(ctx context.Context, repo *repository.Repository, sn *data.Snapshot, replaceTags bool, setTags, addTags, removeTags []string, printFunc func(changedSnapshot)) (bool, error) {
 	var changed bool
 
-	if len(setTags) != 0 {
+	if replaceTags {
 		// Setting the tag to an empty string really means no tags.
-		if len(setTags) == 1 && setTags[0] == "" {
+		if len(setTags) == 0 {
 			setTags = nil
 		}
 		sn.Tags = setTags
@@ -163,7 +163,8 @@ func runTag(ctx context.Context, opts TagOptions, gopts global.Options, term ui.
 		if err != nil {
 			return err
 		}
-		changed, err := changeTags(ctx, repo, sn, opts.SetTags.Flatten(), opts.AddTags.Flatten(), opts.RemoveTags.Flatten(), printFunc)
+		// `--set ""` flattens to an empty list but must still remove all tags
+		changed, err := changeTags(ctx, repo, sn, len(opts.SetTags) != 0, opts.SetTags.Flatten(), opts.AddTags.Flatten(), opts.RemoveTags.Flatten(), printFunc)
 		if err != nil {
 			printer.E("unable to modify the tags for snapshot ID %q, ignoring: %v", sn.ID(), err)
 			return nil
