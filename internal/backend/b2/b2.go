@@ -51,7 +51,9 @@ type sniffingRoundTripper struct {
 
 func (s *sniffingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	res, err := s.RoundTripper.RoundTrip(req)
-	if err != nil {
+	// A request cut off by the context reports only the context error. Keep
+	// the last error that says why the connection failed instead.
+	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 		s.Lock()
 		s.lastErr = err
 		s.Unlock()
