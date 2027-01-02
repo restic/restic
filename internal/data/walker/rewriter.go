@@ -142,6 +142,7 @@ func (t *TreeRewriter) RewriteTree(ctx context.Context, loader restic.BlobLoader
 
 	debug.Log("filterTree: %s, nodeId: %s\n", nodepath, nodeID.Str())
 
+	countCurrentNodes := 0
 	tb := data.NewTreeWriter(saver)
 	// drop out-of-order nodes to restore the node ordering expect in other parts of restic.
 	for item := range data.EnforceTreeOrder(curTree) {
@@ -156,6 +157,7 @@ func (t *TreeRewriter) RewriteTree(ctx context.Context, loader restic.BlobLoader
 			return restic.ID{}, item.Error
 		}
 		node := item.Node
+		countCurrentNodes++
 
 		path := path.Join(nodepath, node.Name)
 		node = t.opts.RewriteNode(node, path)
@@ -193,6 +195,9 @@ func (t *TreeRewriter) RewriteTree(ctx context.Context, loader restic.BlobLoader
 		return restic.ID{}, err
 	}
 	if tb.Count() == 0 && !t.opts.KeepEmptyDirectory(nodepath) {
+		return restic.ID{}, nil
+	}
+	if tb.Count() == 0 && countCurrentNodes > 0 {
 		return restic.ID{}, nil
 	}
 
