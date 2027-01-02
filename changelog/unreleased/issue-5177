@@ -1,0 +1,12 @@
+Bugfix: Make rooted exclude patterns match paths on Windows
+
+A pattern with a leading `/` is anchored at the root directory. On Windows,
+the first component of a drive-absolute path is the volume name (`C:`), so
+rooted patterns such as `/System Volume Information` (or `\System Volume
+Information`, which normalizes to the same pattern) never matched anything
+and the directory was not pruned either. Restic now treats the volume name
+as part of the root, so `/System Volume Information` excludes
+`C:\System Volume Information` and its contents, but still leaves
+`C:\Windows\System Volume Information` alone.
+
+https://github.com/restic/restic/issues/5177

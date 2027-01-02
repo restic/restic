@@ -124,6 +124,8 @@ func childMatch(pattern Pattern, strs []string) (matched bool, err error) {
 		return true, nil
 	}
 
+	strs = skipVolume(pattern, strs)
+
 	ok, pos := hasDoubleWildcard(pattern)
 	if ok && len(strs) >= pos {
 		// cut off at the double wildcard
@@ -134,6 +136,29 @@ func childMatch(pattern Pattern, strs []string) (matched bool, err error) {
 	l := 0
 	l = min(len(strs), len(pattern.parts))
 	return match(Pattern{pattern.original, pattern.parts[0:l], pattern.isNegated}, strs)
+}
+
+// isVolumeName reports whether part is a Windows volume name such as "C:".
+// Such a component is the first component of a drive-absolute path.
+func isVolumeName(part string) bool {
+	if len(part) != 2 || part[1] != ':' {
+		return false
+	}
+	c := part[0]
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
+}
+
+// skipVolume replaces the volume name of an absolute path with the root
+// marker for rooted patterns. The volume name is part of the root directory,
+// so "/name" has to match "C:/name".
+func skipVolume(pattern Pattern, strs []string) []string {
+	if len(pattern.parts) == 0 || len(strs) == 0 {
+		return strs
+	}
+	if pattern.parts[0].pattern == "/" && isVolumeName(strs[0]) {
+		return append([]string{"/"}, strs[1:]...)
+	}
+	return strs
 }
 
 func hasDoubleWildcard(list Pattern) (ok bool, pos int) {
@@ -147,6 +172,8 @@ func hasDoubleWildcard(list Pattern) (ok bool, pos int) {
 }
 
 func match(pattern Pattern, strs []string) (matched bool, err error) {
+	strs = skipVolume(pattern, strs)
+
 	if ok, pos := hasDoubleWildcard(pattern); ok {
 		// gradually expand '**' into separate wildcards
 		newPat := make([]patternPart, len(strs))
