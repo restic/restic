@@ -1,0 +1,14 @@
+Enhancement: Skip Dropbox online-only files with `backup --exclude-cloud-files` on Windows
+
+On Windows, `--exclude-cloud-files` only skipped files marked
+`FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`. Most programs see the online-only
+files of Dropbox as reparse points marked `FILE_ATTRIBUTE_OFFLINE` instead, so
+restic reported `unsupported file type "irregular"` for each of them and the
+backup ended with errors.
+
+Restic now also skips a file that is a reparse point marked offline, or a file
+marked `FILE_ATTRIBUTE_RECALL_ON_OPEN`, when `--exclude-cloud-files` is set. A
+local file that is only marked offline is still backed up.
+
+https://github.com/restic/restic/issues/4704
+https://github.com/restic/restic/pull/22231
