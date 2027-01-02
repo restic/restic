@@ -28,7 +28,9 @@ var paramsOnce sync.Once
 // TestUseLowSecurityKDFParameters configures low-security KDF parameters for testing.
 func TestUseLowSecurityKDFParameters(t logger) {
 	t.Logf("using low-security KDF parameters for test")
+	// Pre-built test repositories may contain keys with r!=8.
 	paramsOnce.Do(func() {
+		crypto.TestAllowNonStandardR = true
 		params = &crypto.Params{
 			N: 128,
 			R: 1,
@@ -135,7 +137,7 @@ func TestOpenBackend(t testing.TB, be backend.Backend) *Repository {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = repo.SearchKey(context.TODO(), test.TestPassword, 10, "")
+	err = repo.SearchKey(context.TODO(), test.TestPassword, 10, "", restic.NewNoopPrinter())
 	if err != nil {
 		t.Fatal(err)
 	}

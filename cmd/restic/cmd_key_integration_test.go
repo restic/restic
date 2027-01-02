@@ -65,7 +65,7 @@ func testRunKeyAddNewKeyUserHost(t testing.TB, gopts global.Options) {
 	_ = withTermStatus(t, gopts, func(ctx context.Context, gopts global.Options) error {
 		repo, err := global.OpenRepository(ctx, gopts, restic.NewNoopPrinter())
 		rtest.OK(t, err)
-		err = repo.SearchKey(ctx, testKeyNewPassword, 2, "")
+		err = repo.SearchKey(ctx, testKeyNewPassword, 2, "", restic.NewNoopPrinter())
 		rtest.OK(t, err)
 
 		key, err := repository.LoadKey(ctx, repo, repo.KeyID())
@@ -109,7 +109,7 @@ func testRunKeyPasswdUserHost(t testing.TB, newPassword string, gopts global.Opt
 	_ = withTermStatus(t, gopts, func(ctx context.Context, gopts global.Options) error {
 		repo, err := global.OpenRepository(ctx, gopts, restic.NewNoopPrinter())
 		rtest.OK(t, err)
-		err = repo.SearchKey(ctx, testKeyNewPassword, 1, "")
+		err = repo.SearchKey(ctx, testKeyNewPassword, 1, "", restic.NewNoopPrinter())
 		rtest.OK(t, err)
 
 		key, err := repository.LoadKey(ctx, repo, repo.KeyID())
