@@ -343,7 +343,7 @@ func collectRejectByNameFuncs(opts BackupOptions, repo *repository.Repository, w
 		fs = append(fs, f)
 	}
 
-	fsPatterns, err := opts.ExcludePatternOptions.CollectPatterns(warnf)
+	fsPatterns, err := opts.ExcludePatternOptions.CollectPatterns(filter.LocalPath, warnf)
 	if err != nil {
 		return nil, err
 	}

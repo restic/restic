@@ -29,7 +29,7 @@ func (opts *IncludePatternOptions) Empty() bool {
 	return len(opts.Includes) == 0 && len(opts.InsensitiveIncludes) == 0 && len(opts.IncludeFiles) == 0 && len(opts.InsensitiveIncludeFiles) == 0
 }
 
-func (opts IncludePatternOptions) CollectPatterns(warnf func(msg string, args ...any)) ([]IncludeByNameFunc, error) {
+func (opts IncludePatternOptions) CollectPatterns(kind PathType, warnf func(msg string, args ...any)) ([]IncludeByNameFunc, error) {
 	var fs []IncludeByNameFunc
 	if len(opts.IncludeFiles) > 0 {
 		includePatterns, err := readPatternsFromFiles(opts.IncludeFiles)
@@ -62,7 +62,7 @@ func (opts IncludePatternOptions) CollectPatterns(warnf func(msg string, args ..
 			return nil, errors.Fatalf("--iinclude: %s", err)
 		}
 
-		fs = append(fs, IncludeByInsensitivePattern(opts.InsensitiveIncludes, warnf))
+		fs = append(fs, IncludeByInsensitivePattern(kind.patterns(opts.InsensitiveIncludes), warnf))
 	}
 
 	if len(opts.Includes) > 0 {
@@ -70,7 +70,7 @@ func (opts IncludePatternOptions) CollectPatterns(warnf func(msg string, args ..
 			return nil, errors.Fatalf("--include: %s", err)
 		}
 
-		fs = append(fs, IncludeByPattern(opts.Includes, warnf))
+		fs = append(fs, IncludeByPattern(kind.patterns(opts.Includes), warnf))
 	}
 	return fs, nil
 }

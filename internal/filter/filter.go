@@ -12,6 +12,41 @@ import (
 // (used by Match, ChildMatch, List, and ListWithChild).
 var ErrBadString = errors.New("filter.Match: string is empty")
 
+type PathType int
+
+const (
+	LocalPath PathType = iota
+	SnapshotPath
+)
+
+// Windows backups store D:\docs as /D/docs. Translate only absolute drive
+// paths when matching snapshot entries, leaving UNC and relative paths alone.
+func (kind PathType) patterns(patterns []string) []string {
+	if kind != SnapshotPath || filepath.Separator != '\\' {
+		return patterns
+	}
+
+	result := slices.Clone(patterns)
+	for i, pattern := range patterns {
+		p, negated := strings.CutPrefix(pattern, "!")
+		volume := filepath.VolumeName(p)
+		if len(volume) != 2 || volume[1] != ':' || !filepath.IsAbs(p) {
+			continue
+		}
+		drive := volume[0]
+		if !(drive >= 'A' && drive <= 'Z' || drive >= 'a' && drive <= 'z') {
+			continue
+		}
+
+		// Clean before removing the volume so ".." cannot escape the drive.
+		result[i] = "/" + volume[:1] + filepath.ToSlash(filepath.Clean(p))[2:]
+		if negated {
+			result[i] = "!" + result[i]
+		}
+	}
+	return result
+}
+
 type patternPart struct {
 	pattern  string // First is "/" for absolute pattern; "" for "**".
 	isSimple bool

@@ -135,12 +135,12 @@ func rewriteSnapshot(ctx context.Context, repo *repository.Repository, sn *data.
 		return false, errors.Errorf("snapshot %v has nil tree", sn.ID().Str())
 	}
 
-	rejectByNameFuncs, err := opts.ExcludePatternOptions.CollectPatterns(printer.E)
+	rejectByNameFuncs, err := opts.ExcludePatternOptions.CollectPatterns(filter.SnapshotPath, printer.E)
 	if err != nil {
 		return false, err
 	}
 
-	includeByNameFuncs, err := opts.IncludePatternOptions.CollectPatterns(printer.E)
+	includeByNameFuncs, err := opts.IncludePatternOptions.CollectPatterns(filter.SnapshotPath, printer.E)
 	if err != nil {
 		return false, err
 	}

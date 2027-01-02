@@ -1,0 +1,8 @@
+Bugfix: Accept Windows drive paths in `restore` and `rewrite` filters
+
+On Windows, patterns such as `d:/documents/*.pdf` worked with `backup`
+but failed to match snapshot paths in `restore` and `rewrite`. Both commands
+now accept this spelling alongside `/d/documents/*.pdf`, so the same
+exclude file works for all three commands.
+
+https://github.com/restic/restic/issues/5606
