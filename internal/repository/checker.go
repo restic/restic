@@ -52,6 +52,17 @@ func (e *ErrMixedPack) Error() string {
 	return fmt.Sprintf("pack %v contains a mix of tree and data blobs", e.PackID.Str())
 }
 
+// ErrContradictoryBlobLength is returned when a blob has different plaintext lengths
+// in different index entries. The packs containing the blob are listed in Packs.
+type ErrContradictoryBlobLength struct {
+	Blob  restic.BlobHandle
+	Packs restic.IDSet
+}
+
+func (e *ErrContradictoryBlobLength) Error() string {
+	return fmt.Sprintf("blob %v has different lengths in index entries of packs: %v", e.Blob, e.Packs)
+}
+
 // ErrPackMetadata describes an error with a specific pack. It is used for missing, truncated or orphaned packs.
 // Errors of the actual pack data are returned as ErrPackData.
 type ErrPackMetadata struct {
@@ -158,6 +169,12 @@ func (c *Checker) LoadIndex(ctx context.Context, p restic.TerminalCounterFactory
 		return hints, append(errs, err)
 	}
 
+	lengthHints, err := c.checkContradictoryBlobLengths(ctx)
+	if err != nil {
+		return hints, append(errs, err)
+	}
+	hints = append(hints, lengthHints...)
+
 	packTypes, err := computePackTypes(ctx, c.repo.ListBlobs())
 	if err != nil {
 		return hints, append(errs, err)
@@ -185,6 +202,38 @@ func (c *Checker) LoadIndex(ctx context.Context, p restic.TerminalCounterFactory
 	}
 
 	return hints, errs
+}
+
+// checkContradictoryBlobLengths returns hints for blobs whose index entries
+// disagree on the plaintext length.
+func (c *Checker) checkContradictoryBlobLengths(ctx context.Context) ([]error, error) {
+	expectedLength := index.NewAssociatedSet[uint](c.repo.idx)
+	contradictory := restic.NewBlobSet()
+
+	for blob := range c.repo.ListBlobs() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		bh := blob.Handle()
+		length := blob.PlaintextLength()
+		if prevLength, ok := expectedLength.Get(bh); ok {
+			if prevLength != length {
+				contradictory.Insert(bh)
+			}
+		} else {
+			expectedLength.Set(bh, length)
+		}
+	}
+
+	var hints []error
+	for _, bh := range contradictory.List() {
+		packs := restic.NewIDSet()
+		for _, pb := range c.repo.idx.Lookup(bh) {
+			packs.Insert(pb.PackID())
+		}
+		hints = append(hints, &ErrContradictoryBlobLength{Blob: bh, Packs: packs})
+	}
+	return hints, nil
 }
 
 // Packs checks that all packs referenced in the index are still available and
