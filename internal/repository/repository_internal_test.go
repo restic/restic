@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math/rand"
 	"sort"
@@ -621,4 +622,75 @@ func TestLoadUnpackedShortData(t *testing.T) {
 	_, err = repo.LoadUnpacked(context.TODO(), restic.ConfigFile, restic.ID{})
 	rtest.Assert(t, err != nil && strings.Contains(err.Error(), "too short"),
 		"expected a 'too short' error, got %v", err)
+}
+
+// TestPackBlobIteratorLengthMismatch checks that packBlobIterator.Next returns
+// the plaintext together with an error on a length mismatch, keeping
+// `repair packs` working.
+func TestPackBlobIteratorLengthMismatch(t *testing.T) {
+	repo := TestRepository(t)
+	dec := repo.getZstdDecoder()
+
+	plaintext := bytes.Repeat([]byte("wrong length "), 20)
+	id := restic.Hash(plaintext)
+
+	nonce := crypto.NewRandomNonce()
+	ciphertext := append([]byte{}, nonce...)
+	ciphertext = repo.key.Seal(ciphertext, nonce, repo.getZstdEncoder().EncodeAll(plaintext, nil), nil)
+
+	tests := []struct {
+		name      string
+		delta     int
+		wantError bool
+	}{
+		{"correct", 0, false},
+		{"shorter", -10, true},
+		{"longer", 10, true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			entry := pack.Blob{
+				BlobHandle:         restic.BlobHandle{Type: restic.DataBlob, ID: id},
+				Length:             uint(len(ciphertext)),
+				Offset:             0,
+				UncompressedLength: uint(len(plaintext) + test.delta),
+			}
+
+			// copy ciphertext as decryption happens in-place
+			buf := append([]byte{}, ciphertext...)
+			it := newPackBlobIterator(restic.ID{}, newByteReader(buf), 0, pack.Blobs{entry}, repo.key, dec)
+			val, err := it.Next()
+			rtest.OK(t, err)
+
+			// the plaintext must always be returned so that repair packs can rewrite the pack
+			rtest.Assert(t, bytes.Equal(val.Plaintext, plaintext), "plaintext bytes not returned")
+
+			if test.wantError {
+				rtest.Assert(t, val.Err != nil, "expected length mismatch error, got nil")
+				rtest.Assert(t, strings.Contains(val.Err.Error(), "but the index claims"),
+					"expected 'but the index claims' in error, got: %v", val.Err)
+			} else {
+				rtest.OK(t, val.Err)
+			}
+		})
+	}
+}
+
+// TestLoadBlobWrongLength checks that LoadBlob fails when the plaintext length
+// differs from the index entry.
+func TestLoadBlobWrongLength(t *testing.T) {
+	for _, delta := range []int{-10, 10} {
+		t.Run(fmt.Sprintf("delta=%d", delta), func(t *testing.T) {
+			repo := TestRepository(t)
+			// use unique data per subtest to avoid contradictory index entries
+			plaintext := bytes.Repeat([]byte(fmt.Sprintf("wrong length %d ", delta)), 20)
+			id, _ := TestSaveBlobWithUncompressedLength(t, repo, plaintext, len(plaintext)+delta)
+
+			_, err := repo.LoadBlob(context.TODO(), restic.BlobHandle{Type: restic.DataBlob, ID: id}, nil)
+			rtest.Assert(t, err != nil, "expected length mismatch error, got nil")
+			rtest.Assert(t, strings.Contains(err.Error(), "but the index claims"),
+				"expected 'but the index claims' in error, got: %v", err)
+		})
+	}
 }

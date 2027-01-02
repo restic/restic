@@ -1106,7 +1106,9 @@ type loadBlobFn func(ctx context.Context, bh restic.BlobHandle, buf []byte) ([]b
 const maxUnusedRange = 1 * 1024 * 1024
 
 // LoadBlobsFromPack loads the listed blobs from the specified pack file. The plaintext blob is passed to
-// the handleBlobFn callback or an error if decryption failed or the blob hash does not match.
+// the handleBlobFn callback. If decryption fails, the blob hash does not match or the plaintext length
+// differs from the index entry, an error is also passed. The plaintext may still be present then (e.g.
+// for hash or length mismatches), allowing callers to salvage the data (e.g. repair packs).
 // handleBlobFn is called at most once for each blob. If the callback returns an error,
 // then LoadBlobsFromPack will abort and not retry it. The buf passed to the callback is only valid within
 // this specific call. The callback must not keep a reference to buf.
@@ -1379,6 +1381,13 @@ func (b *packBlobIterator) Next() (packBlobValue, error) {
 			err = fmt.Errorf("read blob %v from pack %v: wrong data returned, hash is %v",
 				h, b.packID.String(), id)
 		}
+	}
+	if err == nil && uint(len(plaintext)) != entry.DataLength() {
+		// restore and mount derive the position of a blob within a file from this length.
+		// The plaintext is still returned so that `repair packs` can rewrite the pack.
+		debug.Log("blob %v has length %d, index claims %d", h, len(plaintext), entry.DataLength())
+		err = fmt.Errorf("blob %v has length %d, but the index claims %d",
+			h, len(plaintext), entry.DataLength())
 	}
 
 	return packBlobValue{entry.BlobHandle, plaintext, err}, nil
