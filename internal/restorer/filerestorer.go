@@ -379,10 +379,12 @@ func (r *fileRestorer) downloadBlobs(ctx context.Context, packID restic.ID,
 							file.lock.Unlock()
 						} else {
 							defer file.lock.Unlock()
-							file.inProgress = true
 							createSize = file.size
 						}
 						writeErr := r.filesWriter.writeToFile(r.targetPath(file.location), blobData, offset, createSize, file.sparse)
+						if createSize >= 0 && writeErr == nil {
+							file.inProgress = true
+						}
 						r.reportBlobProgress(file, uint64(len(blobData)))
 						return writeErr
 					}

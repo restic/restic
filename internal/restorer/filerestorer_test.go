@@ -6,6 +6,8 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -418,4 +420,56 @@ func TestFatalDownloadError(t *testing.T) {
 
 	rtest.Assert(t, len(errors) == 1, "unexpected number of restore errors, expected: 1, got: %v", len(errors))
 	rtest.Assert(t, errors[0] == "file2", "expected error for file2, got: %v", errors[0])
+}
+
+func TestHardlinkNotOverwrittenAfterCreateFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX directory permissions required")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("running as root bypasses directory write permissions")
+	}
+
+	tempdir := rtest.TempDir(t)
+	roDir := filepath.Join(tempdir, "ro")
+	rtest.OK(t, os.Mkdir(roDir, 0755))
+
+	siblingPath := filepath.Join(tempdir, "sibling")
+	targetPath := filepath.Join(roDir, "file1")
+	origContent := "original-sibling-content"
+	rtest.OK(t, os.WriteFile(siblingPath, []byte(origContent), 0600))
+	rtest.OK(t, os.Link(siblingPath, targetPath))
+
+	rtest.OK(t, os.Chmod(roDir, 0555))
+	t.Cleanup(func() {
+		_ = os.Chmod(roDir, 0755)
+	})
+
+	content := []TestFile{
+		{
+			name: filepath.Join("ro", "file1"),
+			blobs: []TestBlob{
+				{"new-blob-1", "pack1"},
+				{"new-blob-2", "pack1"},
+			},
+		},
+	}
+
+	repo := newTestRepo(content)
+	r := newFileRestorer(tempdir, repo.loader, repo.Lookup, 1, false, false, repo.StartWarmup, nil,
+		repository.TestRepository(t).ChunkerFactory().ZeroChunk())
+	r.files = repo.files
+
+	var errs []string
+	r.Error = func(s string, _ error) error {
+		errs = append(errs, s)
+		return nil
+	}
+
+	rtest.OK(t, r.restoreFiles(context.TODO()))
+	rtest.Assert(t, len(errs) >= 2, "expected error on both blobs, got %d: %v", len(errs), errs)
+
+	got, err := os.ReadFile(siblingPath)
+	rtest.OK(t, err)
+	rtest.Assert(t, string(got) == origContent, "hardlinked sibling was corrupted: got %q, want %q", string(got), origContent)
 }
