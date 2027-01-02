@@ -26,22 +26,22 @@ type trackedID struct {
 // subtreesCollector wraps a TreeNodeIterator and returns a new iterator that collects the subtrees.
 func subtreesCollector(tree TreeNodeIterator) (TreeNodeIterator, func() restic.IDs) {
 	subtrees := restic.IDs{}
-	isComplete := false
+	shouldYield := true
 
 	return func(yield func(NodeOrError) bool) {
 			for item := range tree {
-				if !yield(item) {
-					return
+				if shouldYield && !yield(item) {
+					shouldYield = false
 				}
 				// be defensive and check for nil subtree as this code is also used by the checker
 				if item.Node != nil && item.Node.Type == NodeTypeDir && item.Node.Subtree != nil {
 					subtrees = append(subtrees, *item.Node.Subtree)
 				}
 			}
-			isComplete = true
+			shouldYield = false
 		}, func() restic.IDs {
-			if !isComplete {
-				panic("tree was not read completely")
+			if shouldYield {
+				panic("tree iterator was never started")
 			}
 			return subtrees
 		}
@@ -181,9 +181,9 @@ func filterTrees(ctx context.Context, repo restic.Loader, trees restic.IDs, load
 
 // StreamTrees iteratively loads the given trees and their subtrees. The skip method
 // is guaranteed to always be called from the same goroutine. The process function is
-// directly called from the worker goroutines. It MUST read `nodes` until it returns an
-// error or completes. If the process function returns an error, then StreamTrees will
-// abort and return the error.
+// directly called from the worker goroutines. It should read `nodes` until it returns an
+// error or completes; not reading `nodes` at all panics. If the process function returns
+// an error, then StreamTrees will abort and return the error.
 func StreamTrees(
 	ctx context.Context,
 	repo restic.Loader,
