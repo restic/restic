@@ -1,0 +1,13 @@
+Bugfix: Avoid reading the repository password twice during `migrate`
+
+Restic `migrate` previously opened the repository a second time to run
+the pre-migration integrity check without passing the already decrypted
+repository key. When the password was provided via stdin, the second
+open failed with an empty password error, and interactive sessions
+prompted for the password twice.
+
+Restic now reuses the decrypted repository key when running the
+pre-migration integrity check in `migrate`.
+
+https://github.com/restic/restic/issues/4035
+https://github.com/restic/restic/pull/22229
