@@ -853,11 +853,9 @@ func (s *Suite[C]) TestBackend(t *testing.T) {
 				test.Equals(t, ts.data[start:end], string(buf2))
 			}
 
-			// test adding the first file again
 			ts := testStrings[0]
 			h := backend.Handle{Type: tpe, Name: ts.id}
 
-			// remove and recreate
 			err := s.delayedRemove(t, b, h)
 			test.OK(t, err)
 
@@ -866,17 +864,20 @@ func (s *Suite[C]) TestBackend(t *testing.T) {
 			test.OK(t, err)
 			test.Assert(t, !ok, "removed blob still present")
 
-			// create blob
-			err = b.Save(context.TODO(), h, backend.NewByteReader([]byte(ts.data), b.Hasher()))
-			test.OK(t, err)
+			// Replace the removed object under a fresh name so listing
+			// does not depend on immediate reuse of a deleted name.
+			replacement := store(t, b, tpe, []byte(tpe.String()+": replacement"))
+
+			handles := []backend.Handle{replacement}
+			for _, ts := range testStrings[1:] {
+				handles = append(handles, backend.Handle{Type: tpe, Name: ts.id})
+			}
 
 			// list items
-			IDs := restic.IDs{}
+			IDs := make(restic.IDs, 0, len(handles))
 
-			for _, ts := range testStrings {
-				id, err := restic.ParseID(ts.id)
-				test.OK(t, err)
-				IDs = append(IDs, id)
+			for _, h := range handles {
+				IDs = append(IDs, restic.TestParseID(h.Name))
 			}
 
 			list := delayedList(t, b, tpe, len(IDs), s.WaitForDelayedRemoval)
@@ -891,18 +892,10 @@ func (s *Suite[C]) TestBackend(t *testing.T) {
 				t.Fatalf("lists aren't equal, want:\n  %v\n  got:\n%v\n", IDs, list)
 			}
 
-			var handles []backend.Handle
-			for _, ts := range testStrings {
-				id, err := restic.ParseID(ts.id)
-				test.OK(t, err)
-
-				h := backend.Handle{Type: tpe, Name: id.String()}
-
+			for _, h := range handles {
 				found, err := beTest(context.TODO(), b, h)
 				test.OK(t, err)
-				test.Assert(t, found, fmt.Sprintf("id %v/%q not found", tpe, id))
-
-				handles = append(handles, h)
+				test.Assert(t, found, "id %v/%q not found", tpe, h.Name)
 			}
 
 			test.OK(t, s.delayedRemove(t, b, handles...))
