@@ -1,0 +1,18 @@
+Bugfix: Detect wrong blob lengths in the index in `restore`, `mount` and `check`
+
+The repository index stores the uncompressed length of each compressed blob.
+The `restore` and `mount` commands used this length to calculate the position
+of the following blobs in a file, but did not compare it with the actual
+length of the blob. If an index entry stated a wrong length, `restore` wrote
+intact blobs to wrong positions in the affected files without reporting an
+error, and `mount` returned wrong file content. `check --read-data` did not
+report such an entry.
+
+`restore` now reports an error for the affected files and `mount` returns an
+I/O error when such a file is opened or read. `check` reports contradictory
+length entries in the index and, with `--read-data`, also blobs whose actual
+length differs from the index entry. The affected packs can be repaired using
+the `repair packs` command.
+
+https://github.com/restic/restic/pull/22373
+https://github.com/restic/restic/pull/22345
