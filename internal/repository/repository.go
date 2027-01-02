@@ -1123,8 +1123,22 @@ func (r *Repository) LoadBlobsFromPack(ctx context.Context, packID restic.ID, ha
 func (r *Repository) blobsInPack(packID restic.ID, handles []restic.BlobHandle) (pack.Blobs, error) {
 	blobs := make(pack.Blobs, 0, len(handles))
 	for _, h := range handles {
+		pbs := r.idx.Lookup(h)
+		if len(pbs) == 0 {
+			return nil, errors.Errorf("blob %v not found in pack %v", h, packID)
+		}
+
+		// check that all index entries agree on the plaintext length, as restore
+		// and mount derive the position of a blob within a file from this length
+		dataLength := pbs[0].PlaintextLength()
+		for _, pb := range pbs[1:] {
+			if pb.PlaintextLength() != dataLength {
+				return nil, errors.Errorf("index contains different lengths for blob %v", h)
+			}
+		}
+
 		found := false
-		for _, pb := range r.idx.Lookup(h) {
+		for _, pb := range pbs {
 			if pb.PackID().Equal(packID) {
 				blobs = append(blobs, pb.Blob)
 				found = true

@@ -694,3 +694,28 @@ func TestLoadBlobWrongLength(t *testing.T) {
 		})
 	}
 }
+
+// TestBlobsInPackContradictoryLengths checks that blobsInPack fails when index
+// entries disagree on the plaintext length of the same blob.
+func TestBlobsInPackContradictoryLengths(t *testing.T) {
+	repo := TestRepository(t)
+
+	plaintext := bytes.Repeat([]byte("test data "), 100)
+	id := restic.Hash(plaintext)
+
+	// save the blob normally first
+	_, packID1 := TestSaveBlobWithUncompressedLength(t, repo, plaintext, len(plaintext))
+
+	// save the same blob again with a different uncompressed length
+	_, packID2 := TestSaveBlobWithUncompressedLength(t, repo, plaintext, len(plaintext)-10)
+
+	_, err := repo.blobsInPack(packID1, []restic.BlobHandle{{Type: restic.DataBlob, ID: id}})
+	rtest.Assert(t, err != nil, "expected error for contradictory lengths, got nil")
+	rtest.Assert(t, strings.Contains(err.Error(), "different lengths"),
+		"expected 'different lengths' in error, got: %v", err)
+
+	// same for the other pack
+	_, err = repo.blobsInPack(packID2, []restic.BlobHandle{{Type: restic.DataBlob, ID: id}})
+	rtest.Assert(t, err != nil, "expected error for contradictory lengths, got nil")
+	rtest.Assert(t, strings.Contains(err.Error(), "different lengths"),
+		"expected 'different lengths' in error, got: %v", err)
