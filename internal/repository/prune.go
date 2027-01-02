@@ -19,6 +19,7 @@ import (
 var ErrIndexIncomplete = errors.Fatal("index is not complete")
 var ErrPacksMissing = errors.Fatal("packs from index missing in repo")
 var ErrSizeNotMatching = errors.Fatal("pack size does not match calculated size from index")
+var ErrDuplicateVerification = errors.Fatal("pack files that keep duplicate blobs could not be verified")
 
 // PruneOptions collects all options for the cleanup command.
 type PruneOptions struct {
@@ -59,6 +60,7 @@ type PruneStats struct {
 		RemoveTotal  uint64 `json:"remove_total"`
 		Remain       uint64 `json:"remaining"`
 		RemainUnused uint64 `json:"remaining_unused"`
+		Verify       uint64 `json:"verify"`
 	} `json:"bytes"`
 	Packs struct {
 		Used        uint `json:"used"`
@@ -70,6 +72,7 @@ type PruneStats struct {
 		Repack      uint `json:"repack"`
 		Remove      uint `json:"remove"`
 		RemoveTotal uint `json:"remove_total"`
+		Verify      uint `json:"verify"`
 	} `json:"packfiles"`
 }
 
@@ -79,6 +82,7 @@ type PrunePlan struct {
 	keepBlobs        *index.AssociatedSet[uint8] // blobs to keep during repacking
 	removePacks      restic.IDSet                // packs to remove
 	ignorePacks      restic.IDSet                // packs to ignore when rebuilding the index
+	verifyPacks      restic.IDSet                // kept packs to read before another copy of their blobs is removed
 
 	repo  *Repository
 	stats PruneStats
@@ -137,6 +141,25 @@ func PlanPrune(ctx context.Context, opts PruneOptions, repo *Repository, getUsed
 	plan, err := decidePackAction(ctx, opts, repo, indexPack, &stats, printer)
 	if err != nil {
 		return nil, err
+	}
+
+	if stats.Blobs.Duplicate != 0 {
+		// Which copy of a duplicate blob is kept was decided based on the index only.
+		// Collect the packs that have to be read before the other copies are removed.
+		plan.verifyPacks, err = packsToVerify(ctx, repo, keepBlobs, &plan)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(plan.verifyPacks) != 0 {
+		packSize, err := pack.Size(ctx, repo.ListBlobs(), false)
+		if err != nil {
+			return nil, err
+		}
+		stats.Packs.Verify = uint(len(plan.verifyPacks))
+		for id := range plan.verifyPacks {
+			stats.Size.Verify += uint64(packSize[id])
+		}
 	}
 
 	if len(plan.repackPacks) != 0 {
@@ -350,6 +373,87 @@ func packInfoFromIndex(ctx context.Context, idx func() iter.Seq[restic.PackBlob]
 	}
 
 	return usedBlobs, indexPack, nil
+}
+
+// packsToVerify returns the packs that are kept as is although another copy of one of their
+// used blobs is stored in a pack that will be removed or repacked. After prune, these packs
+// contain the only remaining copy of such a blob.
+func packsToVerify(ctx context.Context, repo *Repository, usedBlobs *index.AssociatedSet[uint8], plan *PrunePlan) (restic.IDSet, error) {
+	obsolete := func(packID restic.ID) bool {
+		return plan.removePacks.Has(packID) || plan.repackPacks.Has(packID)
+	}
+
+	// used blobs that lose a copy
+	blobs := index.NewAssociatedSet[struct{}](repo.idx)
+	for blob := range repo.ListBlobs() {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if bh := blob.Handle(); obsolete(blob.PackID()) && usedBlobs.Has(bh) {
+			blobs.Insert(bh)
+		}
+	}
+
+	packs := restic.NewIDSet()
+	for blob := range repo.ListBlobs() {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		packID := blob.PackID()
+		// missing packs in ignorePacks cannot be read and do not hold a used blob
+		if !obsolete(packID) && !plan.ignorePacks.Has(packID) && blobs.Has(blob.Handle()) {
+			packs.Insert(packID)
+		}
+	}
+	return packs, nil
+}
+
+// verifyKeptPacks reads the packs in plan.verifyPacks and checks their content in the same
+// way as `check --read-data`. It must be called before any pack is removed or repacked.
+func (plan *PrunePlan) verifyKeptPacks(ctx context.Context, repo *Repository, printer restic.Printer) error {
+	if len(plan.verifyPacks) == 0 {
+		return nil
+	}
+
+	printer.P("verifying %d packs that keep the remaining copy of duplicate blobs\n", len(plan.verifyPacks))
+	errChan := make(chan error)
+	go newChecker(repo).ReadPacks(ctx, func(packs map[restic.ID]int64) map[restic.ID]int64 {
+		verifyPacks := make(map[restic.ID]int64, len(plan.verifyPacks))
+		for id := range plan.verifyPacks {
+			verifyPacks[id] = packs[id]
+		}
+		return verifyPacks
+	}, printer, errChan)
+
+	failed := false
+	damagedPacks := restic.NewIDSet()
+	for err := range errChan {
+		failed = true
+		printer.E("%v\n", err)
+		var packErr *ErrPackData
+		if errors.As(err, &packErr) {
+			damagedPacks.Insert(packErr.PackID)
+		}
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if failed {
+		if len(damagedPacks) != 0 {
+			printer.E("\nThe following pack files keep the remaining copy of duplicate blobs, but are damaged:")
+			for id := range damagedPacks {
+				printer.E("  %v", id)
+			}
+		}
+		printer.E("\nIntegrity check failed: The remaining copy of duplicate blobs could not be verified.\n" +
+			"Will not start prune to prevent data loss, no pack files were removed!\n" +
+			"Run `restic check --read-data` and follow its instructions to repair the repository.\n")
+		return ErrDuplicateVerification
+	}
+
+	// forget unused data
+	plan.verifyPacks = nil
+	return nil
 }
 
 // calculateTargetPacksize calculates the packsize as
@@ -595,6 +699,7 @@ func (plan *PrunePlan) Stats() PruneStats {
 }
 
 // Execute does the actual pruning:
+// - verify kept packs that hold the remaining copy of duplicate blobs
 // - remove unreferenced packs first
 // - repack given pack files while keeping the given blobs
 // - rebuild the index while ignoring all files that will be deleted
@@ -608,6 +713,11 @@ func (plan *PrunePlan) Execute(ctx context.Context, printer restic.Printer) erro
 		}
 		printer.V("Would have repacked and removed the following packs:\n%v\n\n", plan.repackPacks)
 		printer.V("Would have removed the following no longer used packs:\n%v\n\n", plan.removePacks)
+		if len(plan.verifyPacks) > 0 {
+			printer.V("Would have verified the following packs first:\n%v\n\n", plan.verifyPacks)
+			printer.P("Before removing or repacking anything, prune reads %d packs that keep the remaining copy of duplicate blobs.\n"+
+				"If their content cannot be verified, prune stops and removes nothing. This check is skipped by --dry-run.\n\n", len(plan.verifyPacks))
+		}
 		// Always quit here if DryRun was set!
 		return nil
 	}
@@ -615,6 +725,12 @@ func (plan *PrunePlan) Execute(ctx context.Context, printer restic.Printer) erro
 	repo := plan.repo
 	// make sure the plan can only be used once
 	plan.repo = nil
+
+	// nothing has been removed or repacked yet
+	err := plan.verifyKeptPacks(ctx, repo, printer)
+	if err != nil {
+		return err
+	}
 
 	// unreferenced packs can be safely deleted first
 	if len(plan.removePacksFirst) != 0 {

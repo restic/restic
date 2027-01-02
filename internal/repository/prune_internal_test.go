@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"io"
 	"math"
 	"math/rand"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/restic/restic/internal/backend"
+	"github.com/restic/restic/internal/errors"
 	"github.com/restic/restic/internal/restic"
 	rtest "github.com/restic/restic/internal/test"
 )
@@ -187,4 +189,117 @@ func TestPruneRepackMissingDuplicate(t *testing.T) {
 		rtest.OK(t, err)
 		rtest.Equals(t, bufs[i], buf)
 	}
+}
+
+func listPackFiles(t *testing.T, be backend.Backend) restic.IDSet {
+	packs := restic.NewIDSet()
+	rtest.OK(t, be.List(context.TODO(), backend.PackFile, func(fi backend.FileInfo) error {
+		id, err := restic.ParseID(fi.Name)
+		packs.Insert(id)
+		return err
+	}))
+	return packs
+}
+
+// TestPruneVerifyDuplicates checks that prune only removes a copy of a duplicate blob
+// if the copy that is kept can be read.
+//
+// Create a repository containing blobs a and b that are stored in packs as follows:
+// - a, b
+// - a
+// Only blob a is used. As the first pack also contains an unused blob, prune keeps
+// the second pack and removes the first one.
+func TestPruneVerifyDuplicates(t *testing.T) {
+	TestAllVersions(t, func(t *testing.T, version uint) {
+		for _, test := range []struct {
+			name         string
+			damageKept   bool
+			damageRemove bool
+			dryRun       bool
+		}{
+			{name: "valid"},
+			{name: "damaged-kept-pack", damageKept: true},
+			{name: "damaged-removed-pack", damageRemove: true},
+			{name: "damaged-kept-pack-dry-run", damageKept: true, dryRun: true},
+		} {
+			t.Run(test.name, func(t *testing.T) {
+				testPruneVerifyDuplicates(t, version, test.damageKept, test.damageRemove, test.dryRun)
+			})
+		}
+	})
+}
+
+func testPruneVerifyDuplicates(t *testing.T, version uint, damageKept bool, damageRemove bool, dryRun bool) {
+	seed := time.Now().UnixNano()
+	random := rand.New(rand.NewSource(seed))
+	t.Logf("rand initialized with seed %d", seed)
+
+	repo, _, be := TestRepositoryWithVersion(t, version)
+	bufs, blobs := randomBlobs(random, 2)
+	packs := saveBlobsInPacks(t, repo, [][][]byte{
+		{bufs[0], bufs[1]},
+		{bufs[0]},
+	})
+	removePack, keepPack := packs[0], packs[1]
+	keep := restic.NewBlobSet(blobs[0])
+
+	damage := func(id restic.ID) {
+		h := backend.Handle{Type: backend.PackFile, Name: id.String()}
+		var buf []byte
+		rtest.OK(t, be.Load(context.TODO(), h, 0, 0, func(rd io.Reader) (err error) {
+			buf, err = io.ReadAll(rd)
+			return err
+		}))
+		// the pack file keeps its size, but the first blob can no longer be decrypted
+		buf[0] ^= 0xff
+		rtest.OK(t, be.Remove(context.TODO(), h))
+		rtest.OK(t, be.Save(context.TODO(), h, backend.NewByteReader(buf, be.Hasher())))
+	}
+	if damageKept {
+		damage(keepPack)
+	}
+	if damageRemove {
+		damage(removePack)
+	}
+
+	opts := PruneOptions{
+		DryRun:         dryRun,
+		MaxRepackBytes: math.MaxUint64,
+		MaxUnusedBytes: func(used uint64) (unused uint64) { return 0 },
+	}
+	plan, err := PlanPrune(context.TODO(), opts, repo, func(ctx context.Context, repo restic.Repository, usedBlobs restic.FindBlobSet) error {
+		for blob := range keep {
+			usedBlobs.Insert(blob)
+		}
+		return nil
+	}, restic.NewNoopPrinter())
+	rtest.OK(t, err)
+	rtest.Equals(t, restic.NewIDSet(removePack), plan.removePacks)
+	rtest.Equals(t, restic.NewIDSet(keepPack), plan.verifyPacks)
+	rtest.Equals(t, uint(1), plan.Stats().Packs.Verify)
+	rtest.Assert(t, plan.Stats().Size.Verify > uint64(len(bufs[0])), "unexpected size of packs to verify: %v", plan.Stats().Size.Verify)
+
+	err = plan.Execute(context.TODO(), restic.NewNoopPrinter())
+	remainingPacks := listPackFiles(t, be)
+
+	repo = TestOpenBackend(t, be)
+	rtest.OK(t, repo.LoadIndex(context.TODO(), restic.NoopTerminalCounterFactory))
+	switch {
+	case dryRun:
+		// the packs to verify are only reported
+		rtest.OK(t, err)
+		rtest.Equals(t, restic.NewIDSet(removePack, keepPack), remainingPacks)
+	case damageKept:
+		rtest.Assert(t, errors.Is(err, ErrDuplicateVerification), "expected prune to refuse to remove the valid copy, got %v", err)
+		rtest.Equals(t, restic.NewIDSet(removePack, keepPack), remainingPacks)
+	default:
+		rtest.OK(t, err)
+		rtest.Equals(t, restic.NewIDSet(keepPack), remainingPacks)
+		TestCheckRepo(t, repo)
+	}
+
+	// the used blob must still be readable
+	buf, err := repo.LoadBlob(context.TODO(), blobs[0], nil)
+	rtest.OK(t, err)
+	rtest.Equals(t, bufs[0], buf)
 }
