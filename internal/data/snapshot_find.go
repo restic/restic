@@ -154,7 +154,7 @@ func (f *SnapshotFilter) FindAll(ctx context.Context, be restic.Lister, loader r
 
 				sn, err = f.findLatest(ctx, be, loader)
 				if err == ErrNoSnapshotFound {
-					err = errors.Errorf("no snapshot matched given filter (Paths:%v Tags:%v Hosts:%v)",
+					err = errors.Fatalf("no snapshot matched given filter (Paths:%v Tags:%v Hosts:%v)",
 						f.Paths, f.Tags, f.Hosts)
 				}
 				if sn != nil {
@@ -184,7 +184,7 @@ func (f *SnapshotFilter) FindAll(ctx context.Context, be restic.Lister, loader r
 
 		// Give the user some indication their filters are not used.
 		if !usedFilter && !f.Empty() {
-			return fn("filters", nil, errors.Errorf("explicit snapshot ids are given"))
+			return fn("filters", nil, errors.Fatal("explicit snapshot ids are given"))
 		}
 		return ctx.Err()
 	}
