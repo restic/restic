@@ -172,7 +172,21 @@ func (be *b2Backend) IsNotExist(err error) bool {
 
 func (be *b2Backend) IsPermanentError(err error) bool {
 	// the library unfortunately endlessly retries authentication errors
-	return be.IsNotExist(err) || errors.Is(err, errTooShort)
+	return be.IsNotExist(err) || errors.Is(err, errTooShort) || isStorageCapExceeded(err)
+}
+
+// isStorageCapExceeded returns true if err reports that the B2 account's
+// storage cap has been exceeded. Uploads keep failing until the cap is raised,
+// so retrying only delays reporting the error to the user.
+func isStorageCapExceeded(err error) bool {
+	// blazer/b2 does not export its error types, so we can't use errors.{As,Is},
+	// and base.MsgCode only inspects the error it is passed.
+	for ; err != nil; err = errors.Unwrap(err) {
+		if _, msgCode, _ := base.MsgCode(err); msgCode == "storage_cap_exceeded" {
+			return true
+		}
+	}
+	return false
 }
 
 // Load runs fn with a reader that yields the contents of the file at h at the
