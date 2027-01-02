@@ -120,6 +120,28 @@ func testRunKeyPasswdUserHost(t testing.TB, newPassword string, gopts global.Opt
 	})
 }
 
+func TestKeyPasswdOutput(t *testing.T) {
+	env, cleanup := withTestEnvironment(t)
+	// key passwd lists keys more than once
+	env.gopts.BackendTestHook = nil
+	env.gopts.Verbosity = 1
+	defer cleanup()
+	testRunInit(t, env.gopts)
+
+	testKeyNewPassword = "geheim4"
+	defer func() {
+		testKeyNewPassword = ""
+	}()
+
+	buf, err := withCaptureStdout(t, env.gopts, func(ctx context.Context, gopts global.Options) error {
+		return runKeyPasswd(ctx, gopts, KeyPasswdOptions{}, []string{}, gopts.Term)
+	})
+	rtest.OK(t, err)
+
+	m := regexp.MustCompile(`saved new key as ([a-f0-9]{64})\n`).FindStringSubmatch(buf.String())
+	rtest.Assert(t, m != nil, "unexpected output from key passwd: %q", buf.String())
+}
+
 func testRunKeyRemove(t testing.TB, gopts global.Options, IDs []string) {
 	t.Logf("remove %d keys: %q\n", len(IDs), IDs)
 	for _, id := range IDs {

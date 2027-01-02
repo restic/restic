@@ -88,7 +88,7 @@ func changePassword(ctx context.Context, repo *repository.Repository, gopts glob
 		return err
 	}
 
-	printer.P("saved new key as %s", id)
+	printer.P("saved new key as %s", id.ID())
 
 	return nil
 }
