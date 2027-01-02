@@ -224,10 +224,26 @@ func ApplyPolicy(list Snapshots, p ExpirePolicy) (keep, remove Snapshots, reason
 	}
 
 	latest := findLatestTimestamp(list)
+	now := time.Now()
+
+	// Duration based policies (--keep-within-*) ignore snapshots with a
+	// timestamp in the future: such snapshots are never removed by them
+	// and must not occupy a bucket slot.
+	hasWithinBucket := false
+	for _, b := range bucketsWithin {
+		if !b.Within.Zero() {
+			hasWithinBucket = true
+		}
+	}
 
 	for nr, cur := range list {
 		var keepSnap bool
 		var keepSnapReasons []string
+
+		if hasWithinBucket && cur.Time.After(now) {
+			keepSnap = true
+			keepSnapReasons = append(keepSnapReasons, "future snapshot")
+		}
 
 		// Tags are handled specially as they are not counted.
 		for _, l := range p.Tags {
@@ -270,7 +286,7 @@ func ApplyPolicy(list Snapshots, p ExpirePolicy) (keep, remove Snapshots, reason
 
 		// If the timestamp is within range, and the snapshot is an hourly/daily/weekly/monthly/yearly snapshot, then keep it
 		for i, b := range bucketsWithin {
-			if !b.Within.Zero() {
+			if !b.Within.Zero() && !cur.Time.After(now) {
 				t := latest.AddDate(-b.Within.Years, -b.Within.Months, -b.Within.Days).Add(time.Hour * time.Duration(-b.Within.Hours))
 
 				if cur.Time.After(t) {

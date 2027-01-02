@@ -287,3 +287,55 @@ func TestApplyPolicy(t *testing.T) {
 		})
 	}
 }
+
+// Future-dated snapshots must be ignored by --keep-within-* policies: they
+// are never removed and must not occupy a bucket slot that would evict a
+// real snapshot from the same hour/day/week/month/year.
+func TestApplyPolicyWithinIgnoresFutureSnapshots(t *testing.T) {
+	now := time.Now().UTC()
+	hostnames := func(snaps data.Snapshots) []string {
+		names := make([]string, 0, len(snaps))
+		for _, sn := range snaps {
+			names = append(names, sn.Hostname)
+		}
+		return names
+	}
+	check := func(t *testing.T, snaps data.Snapshots, wantRemove []string) {
+		t.Helper()
+		_, remove, _ := data.ApplyPolicy(snaps, data.ExpirePolicy{
+			WithinDaily: data.Duration{Days: 7},
+		})
+		if got := hostnames(remove); !reflect.DeepEqual(got, wantRemove) {
+			t.Errorf("removed snapshots: want %v, got %v", wantRemove, got)
+		}
+	}
+
+	t.Run("earlier future snapshot on same future day is kept", func(t *testing.T) {
+		futureDay := now.Add(48 * time.Hour).Truncate(24 * time.Hour)
+		check(t, data.Snapshots{
+			{Hostname: "past", Time: now.Add(-24 * time.Hour)},
+			{Hostname: "future-early", Time: futureDay.Add(10 * time.Hour)},
+			{Hostname: "future-late", Time: futureDay.Add(12 * time.Hour)},
+		}, []string{})
+	})
+
+	t.Run("future snapshot does not evict past snapshot from same day", func(t *testing.T) {
+		// Pick a fixed zone in which it is currently midday, so that
+		// now-10m and now+10m fall on the same calendar day.
+		offset := (12-now.Hour())*3600 - now.Minute()*60 - now.Second()
+		zone := time.FixedZone("test", offset)
+		check(t, data.Snapshots{
+			{Hostname: "past-prev-day", Time: now.Add(-24 * time.Hour).In(zone)},
+			{Hostname: "past-same-day", Time: now.Add(-10 * time.Minute).In(zone)},
+			{Hostname: "future-same-day", Time: now.Add(10 * time.Minute).In(zone)},
+		}, []string{})
+	})
+
+	t.Run("old past snapshot is still removed", func(t *testing.T) {
+		check(t, data.Snapshots{
+			{Hostname: "past-old", Time: now.Add(-30 * 24 * time.Hour)},
+			{Hostname: "past-recent", Time: now.Add(-24 * time.Hour)},
+			{Hostname: "future", Time: now.Add(48 * time.Hour)},
+		}, []string{"past-old"})
+	})
+}
