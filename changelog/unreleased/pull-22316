@@ -1,0 +1,13 @@
+Bugfix: Support `rewrite` of snapshots containing newer Unicode characters
+
+The `rewrite` command failed with the error "cannot encode tree at ...
+without losing information" if a snapshot contained a filename with a
+character that was only recently added to Unicode, and the snapshot was
+created by a restic version built using a different Go version. `repair
+snapshots` unnecessarily modified such snapshots.
+
+Restic now keeps the existing encoding of filenames when it processes a
+snapshot.
+
+https://github.com/restic/restic/issues/22302
+https://github.com/restic/restic/pull/22316

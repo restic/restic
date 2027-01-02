@@ -103,3 +103,32 @@ func TestNodeStringQuotesName(t *testing.T) {
 	quoted := Node{Name: "a\nb", UID: 1, GID: 2}.String()
 	test.Assert(t, strings.HasSuffix(quoted, " "+strconv.Quote("a\nb")), "hostile name was not quoted: %s", quoted)
 }
+
+func TestNodeNameEncoding(t *testing.T) {
+	decode := func(encodedName string) Node {
+		var node Node
+		test.OK(t, node.UnmarshalJSON([]byte(`{"name":"`+encodedName+`","type":"file","content":null}`)))
+		return node
+	}
+	encodedName := func(node Node) string {
+		buf, err := node.MarshalJSON()
+		test.OK(t, err)
+		var res struct{ Name string }
+		test.OK(t, json.Unmarshal(buf, &res))
+		return res.Name
+	}
+
+	// strconv.Quote does not escape the character
+	node := decode(`caf\\u00e9`)
+	test.Equals(t, "caf\u00e9", node.Name)
+	test.Equals(t, `caf\u00e9`, encodedName(node))
+
+	// a changed name must not use the old encoding
+	node.Name = "tea"
+	test.Equals(t, "tea", encodedName(node))
+
+	// decoding into an existing node must not keep the old encoding
+	node = decode(`caf\\u00e9`)
+	test.OK(t, node.UnmarshalJSON([]byte(`{"name":"caf\u00e9"}`)))
+	test.Equals(t, "caf\u00e9", encodedName(node))
+}

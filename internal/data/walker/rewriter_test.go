@@ -427,6 +427,24 @@ func TestRewriterFailOnUnknownFields(t *testing.T) {
 	test.Assert(t, root == expRoot, "mismatched trees")
 }
 
+// TestRewriterKeepsNameEncoding checks that trees written by a restic version that
+// escapes other characters in names, as it was built with another Go release, can be
+// rewritten and are not modified by that.
+func TestRewriterKeepsNameEncoding(t *testing.T) {
+	for _, name := range []string{`caf\\u00e9`, `\\U0001faea`, "caf\u00e9", `new\\nline`} {
+		t.Run(name, func(t *testing.T) {
+			tm := data.TestWritableTreeMap{TestTreeMap: data.TestTreeMap{}}
+			tree := []byte(`{"nodes":[{"name":"` + name + `","type":"file","mtime":"0001-01-01T00:00:00Z","atime":"0001-01-01T00:00:00Z","ctime":"0001-01-01T00:00:00Z","uid":0,"gid":0,"content":null}]}` + "\n")
+			id := restic.Hash(tree)
+			tm.TestTreeMap[id] = tree
+
+			root, err := NewTreeRewriter(RewriteOpts{}).RewriteTree(t.Context(), tm, tm, "/", id)
+			test.OK(t, err)
+			test.Equals(t, id, root)
+		})
+	}
+}
+
 type reportedDrop struct {
 	parent string
 	name   string
