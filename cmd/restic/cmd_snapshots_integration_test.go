@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/restic/restic/internal/global"
 	"github.com/restic/restic/internal/restic"
 	rtest "github.com/restic/restic/internal/test"
+	"github.com/restic/restic/internal/ui/progress"
 )
 
 func testRunSnapshots(t testing.TB, gopts global.Options) (newest *Snapshot, snapmap map[restic.ID]Snapshot) {
@@ -33,6 +36,64 @@ func testRunSnapshots(t testing.TB, gopts global.Options) (newest *Snapshot, sna
 		}
 	}
 	return
+}
+
+func testRunListSnapshotsSort(t testing.TB, gopts global.Options) restic.IDs {
+	t.Helper()
+	buf, err := withCaptureStdout(t, gopts, func(ctx context.Context, gopts global.Options) error {
+		return runList(ctx, gopts, []string{"snapshots"}, gopts.Term, "")
+	})
+	rtest.OK(t, err)
+
+	snapshotIDs := make([]string, 0, 16)
+	sc := bufio.NewScanner(buf)
+	for sc.Scan() {
+		snapshotIDs = append(snapshotIDs, sc.Text())
+	}
+	rtest.OK(t, sc.Err())
+
+	snapshots := make([]*data.Snapshot, 0, len(snapshotIDs))
+	// feed snapshotIDs through data.FindAll to get the data.Snapshots, so they can be sorted
+	// in time ascending order
+	rtest.OK(t, withTermStatus(t, gopts, func(ctx context.Context, gopts global.Options) error {
+		printer := progress.NewTerminalPrinter(gopts.JSON, gopts.Verbosity, gopts.Term)
+
+		_, repo, unlock, err := openWithReadLock(ctx, gopts, gopts.NoLock, printer)
+		defer unlock()
+		rtest.OK(t, err)
+
+		snapshotLister, err := restic.MemorizeList(ctx, repo, restic.SnapshotFile)
+		rtest.OK(t, err)
+
+		rtest.OK(t, repo.LoadIndex(ctx, printer))
+
+		emptyFilter := &data.SnapshotFilter{}
+		err = emptyFilter.FindAll(ctx, snapshotLister, repo, snapshotIDs, func(_ string, sn *data.Snapshot, err error) error {
+			rtest.OK(t, err)
+			snapshots = append(snapshots, sn)
+			return nil
+		})
+		rtest.OK(t, err)
+		return nil
+	}))
+
+	// sort the lot in time ascending order
+	slices.SortStableFunc(snapshots, func(a, b *data.Snapshot) int {
+		return a.Time.Compare(b.Time)
+	})
+
+	result := make([]restic.ID, len(snapshots))
+	for i, sn := range snapshots {
+		result[i] = *sn.ID()
+	}
+	return result
+}
+
+func testListSnapshotsSort(t testing.TB, gopts global.Options, expected int) restic.IDs {
+	t.Helper()
+	snapshotIDs := testRunListSnapshotsSort(t, gopts)
+	rtest.Assert(t, len(snapshotIDs) == expected, "expected %v snapshot, got %v", expected, snapshotIDs)
+	return snapshotIDs
 }
 
 func snapshotsGroupTestData(t *testing.T, env *testEnvironment, keepPath bool) string {
