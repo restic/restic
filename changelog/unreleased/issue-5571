@@ -1,0 +1,12 @@
+Change: Reduce retry timeout to 2 minutes and make it configurable
+
+Restic's retry operations used a hardcoded timeout of 15 minutes,
+forcing users to wait the full duration when backends were down or misconfigured.
+
+Restic now allows setting the retry timeout via the `--retry-timeout` option.
+The default timeout is reduced from 15 minutes to 2 minutes.
+To minimize retires, `--retry-timeout 0s` can be used to let checks for repository
+existence like `restic cat config` fail quickly when backends are unreachable.
+
+https://github.com/restic/restic/issues/5571
+https://github.com/restic/restic/pull/5570
