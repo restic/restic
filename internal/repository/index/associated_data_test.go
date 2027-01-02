@@ -2,6 +2,7 @@ package index
 
 import (
 	"context"
+	"math/rand"
 	"slices"
 	"testing"
 
@@ -234,5 +235,219 @@ func TestAssociatedSetIntersectAndSub(t *testing.T) {
 		bs2.Set(bh1, 70)
 		bs2.Set(bh2, 80)
 		test.Equals(t, bs1.Sub(bs2).Len(), 0)
+	})
+}
+
+func TestAssociatedSetBatchAndTypes(t *testing.T) {
+	mi, saver := NewMasterIndex(), &noopSaver{}
+	addBlobs := func(typ restic.BlobType, n int) ([]restic.BlobHandle, pack.Blobs) {
+		handles, blobs := make([]restic.BlobHandle, n), make(pack.Blobs, n)
+		for i := range n {
+			handles[i] = restic.BlobHandle{Type: typ, ID: restic.NewRandomID()}
+			blobs[i] = pack.Blob{BlobHandle: handles[i], Length: 10, Offset: uint(i * 10)}
+		}
+		test.OK(t, mi.StorePack(context.TODO(), restic.NewRandomID(), blobs, saver))
+		return handles, blobs
+	}
+
+	dataHandles, dataBlobs := addBlobs(restic.DataBlob, 300)
+	treeHandles, _ := addBlobs(restic.TreeBlob, 70)
+	// Duplicate dataHandles[0] in another pack to ensure All()/Len() don't double-count.
+	test.OK(t, mi.StorePack(context.TODO(), restic.NewRandomID(), pack.Blobs{dataBlobs[0]}, saver))
+	test.OK(t, mi.Flush(context.TODO(), saver))
+
+	bs := NewAssociatedSet[uint8](mi)
+	for _, list := range [][]restic.BlobHandle{dataHandles, treeHandles} {
+		for i, bh := range list {
+			bs.Set(bh, uint8(i%251+1))
+		}
+	}
+	bs.Set(dataHandles[0], 99) // overwrite must not change count
+	test.Equals(t, 370, bs.Len())
+
+	for _, bh := range []restic.BlobHandle{dataHandles[63], dataHandles[63], dataHandles[64], treeHandles[64]} {
+		bs.Delete(bh)
+	}
+	test.Equals(t, 367, bs.Len())
+
+	seen := make(map[restic.BlobHandle]uint8, 367)
+	for bh, v := range bs.All() {
+		test.Assert(t, seen[bh] == 0, "duplicate handle yielded: %v", bh)
+		seen[bh] = v
+		test.Assert(t, len(mi.Lookup(bh)) >= 1, "expected handle %v in index", bh) // must not deadlock
+	}
+	test.Equals(t, 367, len(seen))
+	test.Equals(t, uint8(99), seen[dataHandles[0]])
+
+	for _, stopAt := range []int{1, 256, 257} {
+		n := 0
+		for range bs.All() {
+			if n++; n == stopAt {
+				break
+			}
+		}
+		test.Equals(t, stopAt, n)
+	}
+}
+
+func TestAssociatedSetIntersectSubOverflowAndGrowth(t *testing.T) {
+	mi, saver := NewMasterIndex(), &noopSaver{}
+	storeOne := func() restic.BlobHandle {
+		bh, blob := makeFakePackedBlob()
+		test.OK(t, mi.StorePack(context.TODO(), blob.PackID(), pack.Blobs{blob.Blob}, saver))
+		test.OK(t, mi.Flush(context.TODO(), saver))
+		return bh
+	}
+
+	bhInit := storeOne()
+	older := NewAssociatedSet[uint8](mi)
+	bhLater := storeOne()
+	newer := NewAssociatedSet[uint8](mi)
+	bhOverflow := restic.NewRandomBlobHandle()
+
+	for i, bh := range []restic.BlobHandle{bhInit, bhLater, bhOverflow} {
+		older.Set(bh, uint8(i+1))
+		newer.Set(bh, uint8((i+1)*10))
+	}
+
+	// Both directions across mismatched byType sizes + overflow.
+	inter, interRev := newer.Intersect(older), older.Intersect(newer)
+	test.Equals(t, 3, inter.Len())
+	test.Equals(t, 3, interRev.Len())
+	v1, ok1 := inter.Get(bhLater)
+	v2, ok2 := interRev.Get(bhLater)
+	test.Assert(t, ok1 && v1 == 20 && ok2 && v2 == 2, "got (%v,%v) (%v,%v)", v1, ok1, v2, ok2)
+	test.Equals(t, 0, newer.Sub(older).Len())
+	test.Equals(t, 0, older.Sub(newer).Len())
+
+	// Cross-type AssociatedSet[struct{}], different MasterIndex, plain BlobSet, and typed-nil fallbacks.
+	structSet := NewAssociatedSet[struct{}](mi)
+	structSet.Insert(bhLater)
+	test.Equals(t, 1, newer.Intersect(structSet).Len())
+	test.Equals(t, 2, newer.Sub(structSet).Len())
+
+	otherSet := NewAssociatedSet[uint8](NewMasterIndex())
+	otherSet.Set(bhInit, 1)
+	test.Equals(t, 1, newer.Intersect(otherSet).Len())
+	test.Equals(t, 2, newer.Sub(otherSet).Len())
+
+	blobSet := restic.NewBlobSet(bhInit, bhOverflow)
+	test.Equals(t, 2, newer.Intersect(blobSet).Len())
+	sub := newer.Sub(blobSet)
+	test.Equals(t, 1, sub.Len())
+	test.Equals(t, true, sub.Has(bhLater))
+
+	var typedNil *AssociatedSet[uint8]
+	test.Equals(t, 0, NewAssociatedSet[uint8](mi).Intersect(typedNil).Len())
+	test.Equals(t, 0, NewAssociatedSet[uint8](mi).Sub(typedNil).Len())
+}
+
+func BenchmarkAssociatedSet(b *testing.B) {
+	rng := rand.New(rand.NewSource(0))
+	const packfiles, blobsPerPack = 50000, 9
+	idx := NewIndex()
+	idx.Preallocate(restic.DataBlob, packfiles*blobsPerPack)
+	handles := make([]restic.BlobHandle, 0, packfiles*blobsPerPack)
+	blobs := make(pack.Blobs, blobsPerPack)
+	for range packfiles {
+		var packID restic.ID
+		rng.Read(packID[:])
+		for i := range blobs {
+			var id restic.ID
+			rng.Read(id[:])
+			bh := restic.BlobHandle{Type: restic.DataBlob, ID: id}
+			blobs[i] = pack.Blob{BlobHandle: bh, Length: 1 << 20, Offset: uint(i) << 20}
+			handles = append(handles, bh)
+		}
+		idx.StorePack(packID, blobs)
+	}
+	idx.Finalize()
+	var idxID restic.ID
+	rng.Read(idxID[:])
+	test.OK(b, idx.SetID(idxID))
+	mi := NewMasterIndex()
+	mi.Insert(idx)
+	test.OK(b, mi.MergeFinalIndexes())
+
+	sparseSet := NewAssociatedSet[struct{}](mi)
+	for i := range 1000 {
+		sparseSet.Insert(handles[i*100])
+	}
+	halfSetA, halfSetB := NewAssociatedSet[struct{}](mi), NewAssociatedSet[struct{}](mi)
+	for i, bh := range handles {
+		if i%2 == 0 {
+			halfSetA.Insert(bh)
+		}
+		if i%3 != 0 {
+			halfSetB.Insert(bh)
+		}
+	}
+	wantHalf, sampleHandles := (len(handles)+1)/2, handles[:1000]
+
+	b.Run("Alloc", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if NewAssociatedSet[struct{}](mi) == nil {
+				b.Fatal("nil set")
+			}
+		}
+	})
+	b.Run("Len", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if got := halfSetA.Len(); got != wantHalf {
+				b.Fatalf("got %d, want %d", got, wantHalf)
+			}
+		}
+	})
+	b.Run("All_Sparse", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			n := 0
+			for range sparseSet.All() {
+				n++
+			}
+			if n != 1000 {
+				b.Fatalf("got %d, want 1000", n)
+			}
+		}
+	})
+	b.Run("All_Half", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			n := 0
+			for range halfSetA.All() {
+				n++
+			}
+			if n != wantHalf {
+				b.Fatalf("got %d, want %d", n, wantHalf)
+			}
+		}
+	})
+	benchSet := func(name string, op func(haser) *AssociatedSet[struct{}]) {
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if op(halfSetB) == nil {
+					b.Fatal("nil result")
+				}
+			}
+		})
+	}
+	benchSet("Intersect", halfSetA.Intersect)
+	benchSet("Sub", halfSetA.Sub)
+	b.Run("Has", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			found := 0
+			for _, bh := range sampleHandles {
+				if halfSetA.Has(bh) {
+					found++
+				}
+			}
+			if found != 500 {
+				b.Fatalf("got %d, want 500", found)
+			}
+		}
 	})
 }
