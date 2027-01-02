@@ -1,0 +1,10 @@
+Bugfix: Allow root to mount on read-only directories
+
+When running `restic mount` as root on a mountpoint residing on a read-only
+filesystem, restic failed with "mountpoint ... is not writeable or not
+executable" because `access(W_OK)` returns `EROFS` even for root. Restic now
+skips the pre-flight write/execute permission check when running with effective
+UID 0, matching `fusermount`, while keeping the check for unprivileged users.
+
+https://github.com/restic/restic/issues/22006
+https://github.com/restic/restic/pull/22261
