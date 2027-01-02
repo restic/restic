@@ -6,9 +6,13 @@ second file with a hard link to the first one. The restored file then had
 the content of the unrelated file, and unless `--verify` was used, no error
 was reported. Such snapshots can be created when a file is replaced while
 `backup` is running and the filesystem reuses its inode number for a new
-hard-linked file.
+hard-linked file. Two hard-linked files with different content or metadata
+could be confused in the same way.
 
 Restic now only restores a file as a hard link if it had more than one link
-when it was backed up.
+when it was backed up. Only files with identical metadata are linked
+together, so files that merely share an inode number are restored as
+separate files.
 
 https://github.com/restic/restic/pull/22342
+https://github.com/restic/restic/pull/22363
