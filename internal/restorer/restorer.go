@@ -431,7 +431,7 @@ func (res *Restorer) RestoreTo(ctx context.Context, dst string) (uint64, error) 
 
 	// first tree pass: create directories and collect all files to restore
 	err = res.traverseTree(ctx, dst, *res.sn.Tree, treeVisitor{
-		enterDir: func(node *data.Node, target, location string) error {
+		enterDir: func(_ *data.Node, target, location string) error {
 			debug.Log("first pass, enterDir: mkdir %q, leaveDir should restore metadata", location)
 			if location != string(filepath.Separator) {
 				res.opts.Progress.AddFile(0)
@@ -526,7 +526,7 @@ func (res *Restorer) RestoreTo(ctx context.Context, dst string) (uint64, error) 
 				// If a non-directory item blocked restoring this directory and
 				// the error was ignored, do not apply the directory metadata
 				// (or delete unexpected files) on top of the preserved item.
-				if fi, err := fs.Lstat(target); err == nil && !fi.IsDir() && !(res.opts.DryRun && res.mayReplaceWithDir(node, fi)) {
+				if fi, err := fs.Lstat(target); err == nil && !fi.IsDir() && (!res.opts.DryRun || !res.mayReplaceWithDir(node, fi)) {
 					return fmt.Errorf("failed to restore directory %q: not a directory", target)
 				}
 			}
