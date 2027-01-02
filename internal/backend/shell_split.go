@@ -1,72 +1,75 @@
 package backend
 
 import (
+	"strings"
 	"unicode"
 
 	"github.com/restic/restic/internal/errors"
 )
 
-// shellSplitter splits a command string into separated arguments. It supports
-// single and double quoted strings.
-type shellSplitter struct {
-	quote    rune
-	lastChar rune
-}
-
-func (s *shellSplitter) isSplitChar(c rune) bool {
-	// only test for quotes if the last char was not a backslash
-	if s.lastChar != '\\' {
-
-		// quote ended
-		if s.quote != 0 && c == s.quote {
-			s.quote = 0
-			return true
-		}
-
-		// quote starts
-		if s.quote == 0 && (c == '"' || c == '\'') {
-			s.quote = c
-			return true
-		}
-	}
-
-	s.lastChar = c
-
-	// within quote
-	if s.quote != 0 {
-		return false
-	}
-
-	// outside quote
-	return c == '\\' || unicode.IsSpace(c)
-}
-
-// SplitShellStrings returns the list of shell strings from a shell command string.
+// SplitShellStrings splits a command string into separate arguments. It
+// supports single and double quoted strings as well as backslash escapes.
+//
+// A backslash escapes the following character so that it loses any special
+// meaning. In particular an escaped quote is treated as a literal character
+// and neither starts nor ends a quoted section, and the backslash itself is
+// removed from the output. Whitespace inside single or double quotes is
+// preserved. A quoted section that directly abuts other characters (without
+// intervening whitespace) belongs to the same argument, mirroring the
+// behavior of a POSIX shell.
 func SplitShellStrings(data string) (strs []string, err error) {
-	s := &shellSplitter{}
+	var (
+		current strings.Builder
+		quote   rune // the open quote character, or 0 when outside a quoted section
+		started bool // whether current holds the start of an argument
+		escaped bool // whether the previous character was an escaping backslash
+	)
 
-	// derived from strings.SplitFunc
-	fieldStart := -1 // Set to -1 when looking for start of field.
-	for i, r := range data {
-		if s.isSplitChar(r) {
-			if fieldStart >= 0 {
-				strs = append(strs, data[fieldStart:i])
-				fieldStart = -1
-			}
-		} else if fieldStart == -1 {
-			fieldStart = i
+	flush := func() {
+		if started {
+			strs = append(strs, current.String())
+			current.Reset()
+			started = false
 		}
 	}
-	if fieldStart >= 0 { // Last field might end at EOF.
-		strs = append(strs, data[fieldStart:])
+
+	for _, r := range data {
+		switch {
+		case escaped:
+			// the preceding backslash escapes this character, store it verbatim
+			current.WriteRune(r)
+			started = true
+			escaped = false
+		case r == '\\':
+			// start an escape sequence; the backslash itself is dropped
+			escaped = true
+		case quote != 0:
+			// inside a quoted section
+			if r == quote {
+				quote = 0
+			} else {
+				current.WriteRune(r)
+				started = true
+			}
+		case r == '"' || r == '\'':
+			// start a quoted section
+			quote = r
+		case unicode.IsSpace(r):
+			flush()
+		default:
+			current.WriteRune(r)
+			started = true
+		}
 	}
 
-	switch s.quote {
+	switch quote {
 	case '\'':
 		return nil, errors.New("single-quoted string not terminated")
 	case '"':
 		return nil, errors.New("double-quoted string not terminated")
 	}
+
+	flush()
 
 	if len(strs) == 0 {
 		return nil, errors.New("command string is empty")
