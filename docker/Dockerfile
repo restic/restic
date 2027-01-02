@@ -9,7 +9,8 @@ RUN go mod download
 COPY . .
 RUN go run build.go
 FROM alpine:latest AS restic
-RUN apk add --no-cache ca-certificates fuse openssh-client tzdata jq
+RUN apk upgrade --no-cache && \
+    apk add --no-cache ca-certificates fuse openssh-client tzdata jq
 
 COPY --from=builder /go/src/github.com/restic/restic/restic /usr/bin
 COPY ./docker/entrypoint.sh /entrypoint.sh

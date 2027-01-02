@@ -20,7 +20,8 @@ LABEL org.opencontainers.image.source="https://github.com/restic/restic"
 
 COPY --from=helper /output/restic /usr/bin
 COPY ./docker/entrypoint.sh /entrypoint.sh
-RUN apk add --no-cache ca-certificates fuse openssh-client tzdata jq
+RUN apk upgrade --no-cache && \
+    apk add --no-cache ca-certificates fuse openssh-client tzdata jq
 
 # IO class default is "none"- 0, however busybox rejects ionice `-c0 -n<something>`
 # since priority has no meaning for no scheduler.

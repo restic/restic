@@ -1,0 +1,5 @@
+Bugfix: Update the container base image on build
+
+The restic container now installs current Alpine packages at build time.
+
+https://github.com/restic/restic/pull/22289
