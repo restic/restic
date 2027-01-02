@@ -51,7 +51,8 @@ type sniffingRoundTripper struct {
 
 func (s *sniffingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	res, err := s.RoundTripper.RoundTrip(req)
-	if err != nil {
+	// A request interrupted by its context doesn't explain why earlier attempts failed.
+	if err != nil && !errors.Is(err, req.Context().Err()) {
 		s.Lock()
 		s.lastErr = err
 		s.Unlock()
@@ -76,6 +77,8 @@ func newClient(ctx context.Context, cfg Config, rt http.RoundTripper) (*b2.Clien
 	defer cancel()
 	c, err := b2.NewClient(ctx, cfg.AccountID, cfg.Key.Unwrap(), opts...)
 	if err == context.DeadlineExceeded {
+		sniffer.Lock()
+		defer sniffer.Unlock()
 		if sniffer.lastErr != nil {
 			return nil, sniffer.lastErr
 		}

@@ -1,0 +1,7 @@
+Bugfix: Preserve the connection error when opening a B2 repository times out
+
+When a retry was still in progress at the connection deadline, restic could
+report only that the deadline had expired. Restic now retains the preceding
+transport error, when available, to help diagnose the failed connection.
+
+https://github.com/restic/restic/issues/22273
