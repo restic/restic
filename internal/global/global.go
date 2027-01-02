@@ -44,24 +44,24 @@ type BackendWrapper func(r backend.Backend) (backend.Backend, error)
 
 // Options hold all global options for restic.
 type Options struct {
-	Repo                string
-	RepositoryFile      string
-	PasswordFile        string
-	PasswordCommand     string
-	KeyHint             string
-	Quiet               bool
-	Verbose             int
-	NoLock              bool
-	RetryLock           time.Duration
-	JSON                bool
-	CacheDir            string
-	NoCache             bool
-	CleanupCache        bool
-	Compression         repository.CompressionMode
-	PackSize            uint
-	NoExtraVerify       bool
-	InsecureNoPassword  bool
-	RetryMaxElapsedTime time.Duration
+	Repo               string
+	RepositoryFile     string
+	PasswordFile       string
+	PasswordCommand    string
+	KeyHint            string
+	Quiet              bool
+	Verbose            int
+	NoLock             bool
+	RetryLock          time.Duration
+	JSON               bool
+	CacheDir           string
+	NoCache            bool
+	CleanupCache       bool
+	Compression        repository.CompressionMode
+	PackSize           uint
+	NoExtraVerify      bool
+	InsecureNoPassword bool
+	RetryTimeout       time.Duration
 
 	backend.TransportOptions
 	limiter.Limits
@@ -118,7 +118,7 @@ func (opts *Options) AddFlags(f *pflag.FlagSet) {
 	f.StringSliceVarP(&opts.Options, "option", "o", []string{}, "set extended option (`key=value`, repeatable; see 'restic options')")
 	f.StringVar(&opts.HTTPUserAgent, "http-user-agent", "", "set a http user agent for outgoing http requests (default: $RESTIC_HTTP_USER_AGENT)")
 	f.DurationVar(&opts.StuckRequestTimeout, "stuck-request-timeout", 5*time.Minute, "`duration` after which to retry stuck requests")
-	f.DurationVar(&opts.RetryMaxElapsedTime, "retry-max-elapsed-time", 15*time.Minute, "max elapsed time for retry operations")
+	f.DurationVar(&opts.RetryTimeout, "retry-timeout", 2*time.Minute, "max elapsed time for retry operations")
 
 	opts.Repo = os.Getenv("RESTIC_REPOSITORY")
 	opts.RepositoryFile = os.Getenv("RESTIC_REPOSITORY_FILE")
@@ -613,7 +613,14 @@ func wrapBackend(be backend.Backend, gopts Options, printer restic.Printer) (bac
 		printer.E("%v operation successful after %d retries", msg, retries)
 	}
 
-	be = retry.New(be, gopts.RetryMaxElapsedTime, report, success)
+	if gopts.RetryTimeout < 0 {
+		return nil, errors.Fatalf("retry-timeout must not be negative")
+	}
+	if gopts.RetryTimeout > time.Hour {
+		return nil, errors.Fatalf("retry-timeout must not exceed one hour")
+	}
+
+	be = retry.New(be, gopts.RetryTimeout, report, success)
 
 	// wrap backend if a test specified a hook
 	if gopts.BackendTestHook != nil {
