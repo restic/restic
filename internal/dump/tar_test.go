@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/restic/restic/internal/data"
+	"github.com/restic/restic/internal/repository"
+	"github.com/restic/restic/internal/restic"
 	rtest "github.com/restic/restic/internal/test"
 )
 
@@ -140,4 +142,41 @@ func TestFieldTooLong(t *testing.T) {
 	rtest.Assert(t, errors.Is(err, tar.ErrFieldTooLong), "wrong type %T", err)
 	rtest.Assert(t, strings.Contains(err.Error(), node.Path),
 		"no filename in %q", err)
+}
+
+func TestTarSpecialFileTypes(t *testing.T) {
+	ctx := t.Context()
+	repo := repository.TestRepository(t)
+
+	var rootID restic.ID
+	rtest.OK(t, repo.WithBlobUploader(ctx, func(ctx context.Context, uploader restic.BlobSaverWithAsync) error {
+		rootID = data.TestSaveNodes(t, ctx, uploader, []*data.Node{
+			{Name: "fifo", Type: data.NodeTypeFifo, Mode: os.ModeNamedPipe | 0600},
+			{Name: "regular", Type: data.NodeTypeFile, Content: restic.IDs{}},
+		})
+		return nil
+	}))
+
+	tree, err := data.LoadTree(ctx, repo, rootID)
+	rtest.OK(t, err)
+
+	dst := &bytes.Buffer{}
+	d := New("tar", repo, dst)
+	rtest.OK(t, d.DumpTree(ctx, tree, "/"))
+
+	got := map[string]byte{}
+	tr := tar.NewReader(dst)
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		rtest.OK(t, err)
+		got[hdr.Name] = hdr.Typeflag
+	}
+
+	rtest.Equals(t, map[string]byte{
+		"fifo":    tar.TypeFifo,
+		"regular": tar.TypeReg,
+	}, got)
 }
