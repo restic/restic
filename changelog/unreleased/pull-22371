@@ -1,0 +1,14 @@
+Security: Enforce scrypt parameter limits for key files
+
+A repository key file with excessive scrypt parameters could cause high
+memory or CPU usage before the password is verified, allowing a
+denial-of-service attack. Restic now rejects key files whose scrypt
+parameters exceed safe upper bounds or non-standard parameters are
+also rejected.
+
+The key strength calibration now enforces lower bounds to ensure a
+baseline security level even on slow hardware. When opening an existing
+key file with weaker parameters, restic prints a warning recommending
+the `key passwd` command to upgrade the key.
+
+https://github.com/restic/restic/pull/22371
