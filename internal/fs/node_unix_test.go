@@ -3,6 +3,7 @@
 package fs
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"os/user"
@@ -213,4 +214,43 @@ func TestLchown(t *testing.T) {
 		err = lchown(f, n, true, func(msg string) { t.Errorf("unexpected warning: %v", msg) })
 		rtest.OK(t, err)
 	})
+}
+
+func TestNodeRestoreMetadataSymlinkAtPath(t *testing.T) {
+	// the mode of a file or directory node must not be applied to the target
+	// of a symlink that exists at the path of the node
+	for _, test := range []data.Node{
+		{Name: "file", Type: data.NodeTypeFile, Mode: 0o666},
+		{Name: "dir", Type: data.NodeTypeDir, Mode: 0o777 | os.ModeDir},
+	} {
+		t.Run(test.Name, func(t *testing.T) {
+			tempdir := t.TempDir()
+			target := filepath.Join(tempdir, "target")
+			if test.Type == data.NodeTypeDir {
+				rtest.OK(t, os.Mkdir(target, 0o700))
+			} else {
+				rtest.OK(t, os.WriteFile(target, []byte("foo"), 0o600))
+			}
+			before, err := os.Stat(target)
+			rtest.OK(t, err)
+
+			nodePath := filepath.Join(tempdir, test.Name)
+			rtest.OK(t, os.Symlink(target, nodePath))
+
+			test.UID = uint32(os.Getuid())
+			test.GID = uint32(os.Getgid())
+			test.ModTime = before.ModTime()
+			test.AccessTime = before.ModTime()
+			err = NodeRestoreMetadata(&test, nodePath, func(msg string) { rtest.OK(t, fmt.Errorf("Warning triggered for path: %q: %s", nodePath, msg)) },
+				func(_ string) bool { return true }, false)
+
+			after, statErr := os.Stat(target)
+			rtest.OK(t, statErr)
+			rtest.Equals(t, before.Mode(), after.Mode())
+			if runtime.GOOS == "linux" {
+				// the mode of a symlink cannot be changed
+				rtest.Assert(t, errors.Is(err, syscall.ELOOP), "want ELOOP, got %v", err)
+			}
+		})
+	}
 }

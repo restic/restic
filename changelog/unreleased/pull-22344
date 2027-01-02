@@ -1,0 +1,13 @@
+Bugfix: Do not follow symlinks when restoring permissions
+
+When `restore` set the permissions of a file or directory, it followed a
+symbolic link that existed at the path of the restored item. This changed the
+permissions of the link target instead. A symbolic link could exist at the
+path if the item was replaced while `restore` was running, or if two items of
+a snapshot were restored to the same name on a case-insensitive filesystem.
+
+Restic now sets permissions without following a symbolic link at the path of
+the restored item. On Linux, `restore` reports an error for such an item. The
+owner and, on Linux, the timestamps were already restored this way.
+
+https://github.com/restic/restic/pull/22344
