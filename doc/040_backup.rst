@@ -334,6 +334,16 @@ Note that the snapshot metadata will always contain the absolute path.
     will not be able to detect unmodified files. This is because the change detection depends
     on the file path inside the snapshot.
 
+On Windows, the drive letter is stored as the top-level directory of the snapshot. For example,
+``C:\Users\user\work.txt`` is stored as ``/C/Users/user/work.txt``. For network paths
+(UNC paths), the server and share names are stored as two separate directories, so
+``\\server\share\work.txt`` is stored as ``/server/share/work.txt``.
+
+.. note:: Before restic 0.20.0, UNC paths were stored as ``/\\server\share/...``, which
+    caused ``restore`` to fail with ``invalid child node name``. Snapshots created this way can
+    still be restored as described in
+    :ref:`restoring snapshots of UNC paths <restore-unc-paths>`.
+
 Dry runs
 ********
 

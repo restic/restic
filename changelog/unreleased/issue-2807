@@ -1,0 +1,18 @@
+Bugfix: Fix backup and restore of UNC paths on Windows
+
+Backing up a UNC path such as `\\host\share\dir` stored the volume name
+`\\host\share` as a single directory name in the snapshot. As this name
+contains path separators, `restore` refused to restore it and failed with
+`invalid child node name "\\host\share"`.
+
+Restic now stores UNC paths as `/host/share/dir` in the snapshot, analogous to
+`C:\dir` being stored as `/C/dir`. Backing up the root of a share, for example
+`\\host\share`, works now as well.
+
+The first backup of a UNC path after the upgrade cannot use the previous
+snapshot as parent, so all files are read again. Deduplication still applies.
+Existing snapshots can still be restored using
+`restic restore <snapshot>:/\\host\share/ --target <dir>`.
+
+https://github.com/restic/restic/issues/2807
+https://github.com/restic/restic/issues/5573

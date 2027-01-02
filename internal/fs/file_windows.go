@@ -16,6 +16,11 @@ func fixpath(name string) string {
 	if err == nil {
 		// Check if \\?\UNC\ already exist
 		if strings.HasPrefix(abspath, uncPathPrefix) {
+			if strings.Count(abspath, `\`) == 5 {
+				// Append slash if this is just the root of a share, e.g. `\\?\UNC\host\share`.
+				// Without the trailing slash any access to the share itself will fail.
+				return abspath + string(filepath.Separator)
+			}
 			return abspath
 		}
 		// Check if \\?\GLOBALROOT exists which marks volume shadow copy snapshots
@@ -33,6 +38,11 @@ func fixpath(name string) string {
 		}
 		// Check if path starts with \\
 		if strings.HasPrefix(abspath, `\\`) {
+			if filepath.VolumeName(abspath) == abspath {
+				// Append slash if this is just the root of a share, e.g. `\\host\share`.
+				// Without the trailing slash any access to the share itself will fail.
+				abspath += string(filepath.Separator)
+			}
 			return strings.Replace(abspath, `\\`, uncPathPrefix, 1)
 		}
 		// Normal path
