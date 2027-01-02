@@ -622,7 +622,7 @@ func (be *packSaveNotifyBackend) Save(ctx context.Context, h backend.Handle, rd 
 
 func TestSaveBlobAsyncWaitOnFlush(t *testing.T) {
 	be := &packSaveNotifyBackend{Backend: mem.New()}
-	repo, _ := repository.TestRepositoryWithBackend(t, be, 2, repository.Options{Compression: repository.CompressionOff})
+	repo, _ := repository.TestRepositoryWithBackend(t, be, 2, repository.Options{})
 
 	synctest.Test(t, func(t *testing.T) {
 		testData := []byte("test blob data")
