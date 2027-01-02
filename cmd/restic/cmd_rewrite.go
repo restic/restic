@@ -197,13 +197,17 @@ func filterAndReplaceSnapshot(ctx context.Context, repo restic.Repository, sn *d
 
 	var filteredTree restic.ID
 	var summary *data.SnapshotSummary
-	err := repo.WithBlobUploader(ctx, func(ctx context.Context, uploader restic.BlobSaverWithAsync) error {
-		var err error
-		filteredTree, summary, err = filter(ctx, sn, uploader)
-		return err
-	})
-	if err != nil {
-		return false, err
+	var err error
+	// Skip snapshots without tree, this will result in deleting them below.
+	if sn.Tree != nil {
+		err = repo.WithBlobUploader(ctx, func(ctx context.Context, uploader restic.BlobSaverWithAsync) error {
+			var err error
+			filteredTree, summary, err = filter(ctx, sn, uploader)
+			return err
+		})
+		if err != nil {
+			return false, err
+		}
 	}
 
 	if filteredTree.IsNull() {
