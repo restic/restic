@@ -6,12 +6,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"regexp"
 	"runtime"
 	godebug "runtime/debug"
 	"strings"
+
+	"github.com/spf13/pflag"
 
 	"github.com/spf13/cobra"
 	"go.uber.org/automaxprocs/maxprocs"
@@ -72,6 +75,9 @@ The full documentation can be found at %s.
 	)
 
 	globalOptions.AddFlags(cmd.PersistentFlags())
+	// --dry-run is defined on the commands that implement it, so cobra rejects
+	// it when it appears before the subcommand. Reorder only that flag.
+	cmd.SetArgs(reorderDryRunFlag(os.Args[1:]))
 
 	// Use our "generate" command instead of the cobra provided "completion" command
 	cmd.CompletionOptions.DisableDefaultCmd = true
@@ -179,6 +185,73 @@ func printExitError(globalOptions global.Options, code int, message string) {
 		_, _ = fmt.Fprintf(writer, "%s\n", string(b))
 	} else {
 		_, _ = fmt.Fprintf(writer, "%s\n", message)
+	}
+}
+
+// reorderDryRunFlag moves --dry-run/-n that appears before the selected
+// subcommand onto that subcommand. Cobra parses root flags before selecting a
+// command, and --dry-run is intentionally defined only by the commands that
+// implement it. Global flag values and everything after "--" stay in place.
+func reorderDryRunFlag(args []string) []string {
+	root := pflag.NewFlagSet("restic", pflag.ContinueOnError)
+	root.SetOutput(io.Discard)
+	root.ParseErrorsAllowlist.UnknownFlags = true
+	// Register the global flags so their values are skipped, without applying them.
+	(&global.Options{}).AddFlags(root)
+
+	var dryRun string
+	prefix := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			return args
+		}
+		if isDryRunArg(arg) {
+			if dryRun != "" {
+				return args
+			}
+			dryRun = arg
+			continue
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			if dryRun == "" {
+				return args
+			}
+			reordered := make([]string, 0, len(args))
+			reordered = append(reordered, prefix...)
+			reordered = append(reordered, arg, dryRun)
+			reordered = append(reordered, args[i+1:]...)
+			return reordered
+		}
+
+		name, _, hasValue := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		consumesNext := false
+		switch {
+		case strings.HasPrefix(arg, "--"):
+			flag := root.Lookup(name)
+			consumesNext = flag != nil && !hasValue && flag.NoOptDefVal == ""
+		case len(arg) == 2:
+			flag := root.ShorthandLookup(name)
+			consumesNext = flag != nil && !hasValue && flag.NoOptDefVal == ""
+		}
+		prefix = append(prefix, arg)
+		if consumesNext {
+			if i+1 >= len(args) {
+				return args
+			}
+			i++
+			prefix = append(prefix, args[i])
+		}
+	}
+	return args
+}
+
+func isDryRunArg(arg string) bool {
+	switch arg {
+	case "--dry-run", "--dry-run=true", "--dry-run=false", "-n", "-n=true", "-n=false":
+		return true
+	default:
+		return false
 	}
 }
 

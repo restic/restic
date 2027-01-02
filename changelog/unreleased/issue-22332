@@ -1,0 +1,13 @@
+Enhancement: Allow `--dry-run` before the subcommand
+
+`--dry-run` and `-n` were accepted only after the subcommand that implements
+them. Placing the flag earlier, for example `restic --dry-run backup`, failed
+with "unknown flag".
+
+`--dry-run` and `-n` can now be given anywhere before the subcommand, including
+among the global options. The flag is still only valid for commands that
+implement it. Unknown flags are still rejected, and arguments after `--` are
+left unchanged.
+
+https://github.com/restic/restic/issues/22332
+https://github.com/restic/restic/pull/22337
