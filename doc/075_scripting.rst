@@ -143,6 +143,12 @@ Note that restic will also return exit code ``1`` if a different error is encoun
 If there are no errors, restic will return a zero exit code and print the repository
 metadata.
 
+When the repository is unreachable, restic retries the request for up to two minutes
+by default. To fail faster, use ``--retry-timeout 0s`` to minimize retries, for
+example::
+
+    $ restic -r /srv/restic-repo --retry-timeout 0s cat config
+
 .. _exit-codes:
 
 Exit codes
