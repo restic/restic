@@ -79,7 +79,7 @@ func (w *watchdogRoundtripper) RoundTrip(req *http.Request) (*http.Response, err
 		return nil, err
 	}
 
-	if resp != nil && resp.Body != nil {
+	if resp.Body != nil {
 		// kick watchdog timer as long as downloading makes progress
 		resp.Body = newWatchdogReadCloser(resp.Body, w.chunkSize, kick, cancel, isTimeout)
 		bodyWrapped = true

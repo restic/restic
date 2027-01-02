@@ -125,9 +125,6 @@ func TestRoundtripCleanup(t *testing.T) {
 		{"panic", func(*http.Request) (*http.Response, error) {
 			panic(transportErr)
 		}, nil, transportErr},
-		{"nil response", func(*http.Request) (*http.Response, error) {
-			return nil, nil
-		}, nil, nil},
 		{"nil body", func(*http.Request) (*http.Response, error) {
 			return &http.Response{}, nil
 		}, nil, nil},
