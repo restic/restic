@@ -314,16 +314,23 @@ func (c *Comparer) diffTree(ctx context.Context, stats *DiffStatsContainer, pref
 				c.printChange(NewChange(name, mod))
 			}
 
-			if node1.Type == data.NodeTypeDir && node2.Type == data.NodeTypeDir {
-				var err error
+			var err error
+			switch {
+			case node1.Type == data.NodeTypeDir && node2.Type == data.NodeTypeDir:
 				if (*node1.Subtree).Equal(*node2.Subtree) {
 					err = c.collectDir(ctx, stats.BlobsCommon, *node1.Subtree)
 				} else {
 					err = c.diffTree(ctx, stats, name, *node1.Subtree, *node2.Subtree)
 				}
-				if err != nil && err != context.Canceled {
-					c.printError("error: %v", err)
-				}
+			case node1.Type == data.NodeTypeDir:
+				// directory was replaced, thus its content is gone
+				err = c.printDir(ctx, "-", &stats.Removed, stats.BlobsBefore, name, *node1.Subtree)
+			case node2.Type == data.NodeTypeDir:
+				// replaced by a directory, thus its content is new
+				err = c.printDir(ctx, "+", &stats.Added, stats.BlobsAfter, name, *node2.Subtree)
+			}
+			if err != nil && err != context.Canceled {
+				c.printError("error: %v", err)
 			}
 		case node1 != nil && node2 == nil:
 			prefix := path.Join(prefix, name)
