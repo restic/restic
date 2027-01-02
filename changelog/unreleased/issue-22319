@@ -1,0 +1,14 @@
+Bugfix: Keep case- or Unicode-equivalent files during `restore --delete`
+
+On case-insensitive filesystems, including the default APFS configuration on
+macOS, `restic restore --delete` treated names that differ only by case or
+Unicode normalization as different files. A snapshot file could be restored
+or skipped and then deleted because the name stored on disk did not match the
+snapshot name byte for byte.
+
+Restic now keeps an on-disk name when the restore target reports that it is
+the same file as a snapshot name. Case-sensitive filesystems still require an
+exact match.
+
+https://github.com/restic/restic/issues/22319
+https://github.com/restic/restic/pull/22320
