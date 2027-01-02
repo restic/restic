@@ -1,0 +1,9 @@
+Bugfix: Print messages from `find` and other commands when running in the background
+
+When a command that updates the terminal status, such as `find`, was started
+in a background process group with the terminal still attached, all of its
+normal output was suppressed. Only status updates share the terminal line with
+the shell, so the status output is now skipped while messages are still
+printed.
+
+https://github.com/restic/restic/issues/22368

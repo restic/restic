@@ -42,6 +42,10 @@ type terminal struct {
 	clearCurrentLine func(io.Writer, uintptr) error
 	moveCursorUp     func(io.Writer, uintptr, int) error
 	moveCursorDown   func(io.Writer, uintptr, int) error
+
+	// isProcessBackground reports whether the terminal is owned by another
+	// process group, in which case only status updates are suppressed.
+	isProcessBackground func() bool
 }
 
 type message struct {
@@ -105,6 +109,7 @@ func new(rd io.ReadCloser, wr io.Writer, errWriter io.Writer, disableStatus bool
 		status:    make(chan status),
 		closed:    make(chan struct{}),
 	}
+	t.isProcessBackground = func() bool { return tty.IsProcessBackground(t.fd) }
 
 	if disableStatus {
 		return t
@@ -210,7 +215,7 @@ func (t *terminal) run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			if !tty.IsProcessBackground(t.fd) {
+			if !t.isProcessBackground() {
 				t.writeStatus([]string{}, false)
 			}
 
@@ -221,20 +226,23 @@ func (t *terminal) run(ctx context.Context) {
 				msg.barrier <- struct{}{}
 				continue
 			}
-			if tty.IsProcessBackground(t.fd) {
-				// ignore all messages, do nothing, we are in the background process group
-				continue
-			}
-			if err := t.clearCurrentLine(t.wr, t.fd); err != nil {
-				t.logWriteErr(err)
-				continue
-			}
-
 			var dst io.Writer
 			if msg.err {
 				dst = t.errWriter
 			} else {
 				dst = t.wr
+			}
+			if t.isProcessBackground() {
+				// Only status updates share the terminal line with the shell, so
+				// print the message as is and leave the screen alone.
+				if _, err := io.WriteString(dst, msg.line); err != nil {
+					t.logWriteErr(err)
+				}
+				continue
+			}
+			if err := t.clearCurrentLine(t.wr, t.fd); err != nil {
+				t.logWriteErr(err)
+				continue
 			}
 
 			if _, err := io.WriteString(dst, msg.line); err != nil {
@@ -246,8 +254,8 @@ func (t *terminal) run(ctx context.Context) {
 		case stat := <-t.status:
 			status = append(status[:0], stat.lines...)
 
-			if tty.IsProcessBackground(t.fd) {
-				// ignore all messages, do nothing, we are in the background process group
+			if t.isProcessBackground() {
+				// ignore status updates, we are in the background process group
 				continue
 			}
 

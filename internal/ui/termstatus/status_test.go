@@ -117,6 +117,21 @@ func TestPrint(t *testing.T) {
 	rtest.Equals(t, exp, buf.String())
 }
 
+func TestPrintInBackground(t *testing.T) {
+	buf, term, cancel := setupStatusTest()
+	term.isProcessBackground = func() bool { return true }
+
+	term.SetStatus([]string{"status"})
+	term.Print("out")
+	term.Error("err")
+
+	cancel()
+	<-term.closed
+
+	// Messages are printed untouched, status updates are dropped.
+	rtest.Equals(t, "out\nerr\n", buf.String())
+}
+
 func TestPrintErrorEscapesControls(t *testing.T) {
 	buf, term, cancel := setupStatusTest()
 
