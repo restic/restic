@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"github.com/restic/restic/internal/backend/mem"
 	"github.com/restic/restic/internal/backend/retry"
 	"github.com/restic/restic/internal/repository/crypto"
+	"github.com/restic/restic/internal/repository/pack"
 	"github.com/restic/restic/internal/restic"
 	"github.com/restic/restic/internal/test"
 
@@ -203,4 +205,31 @@ func TestInjectKey(t testing.TB, keyID restic.ID, key string) {
 		t.Fatal(err)
 	}
 	testKeyInjection.Store(keyID, &k)
+}
+
+// TestSaveBlobWithUncompressedLength stores buf as a compressed data blob in a
+// new pack file, claiming uncompressedLength as the plaintext length in the
+// pack header and index. Returns the blob and pack ID.
+func TestSaveBlobWithUncompressedLength(t testing.TB, repo *Repository, buf []byte, uncompressedLength int) (restic.ID, restic.ID) {
+	t.Helper()
+	ctx := context.TODO()
+
+	id := restic.Hash(buf)
+	nonce := crypto.NewRandomNonce()
+	ciphertext := append([]byte{}, nonce...)
+	ciphertext = repo.key.Seal(ciphertext, nonce, repo.getZstdEncoder().EncodeAll(buf, nil), nil)
+
+	var packBuf bytes.Buffer
+	p := pack.NewPacker(repo.key, &packBuf)
+	_, err := p.Add(restic.DataBlob, id, ciphertext, uncompressedLength)
+	test.OK(t, err)
+	test.OK(t, p.Finalize())
+
+	packID := restic.Hash(packBuf.Bytes())
+	h := backend.Handle{Type: backend.PackFile, Name: packID.String()}
+	test.OK(t, repo.be.Save(ctx, h, backend.NewByteReader(packBuf.Bytes(), repo.be.Hasher())))
+
+	test.OK(t, repo.idx.StorePack(ctx, packID, p.Blobs(), &internalRepository{repo}))
+	test.OK(t, repo.idx.Flush(ctx, &internalRepository{repo}))
+	return id, packID
 }
