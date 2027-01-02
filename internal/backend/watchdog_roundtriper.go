@@ -37,6 +37,14 @@ func newWatchdogRoundtripper(rt http.RoundTripper, timeout time.Duration, chunkS
 func (w *watchdogRoundtripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	timer := time.NewTimer(w.timeout)
 	ctx, cancel := context.WithCancel(req.Context())
+	// Stop the watchdog unless the response body takes over cancellation.
+	var bodyWrapped bool
+	defer func() {
+		if !bodyWrapped {
+			cancel()
+		}
+	}()
+
 	timedOut := &atomic.Bool{}
 
 	// cancel context if timer expires
@@ -71,9 +79,11 @@ func (w *watchdogRoundtripper) RoundTrip(req *http.Request) (*http.Response, err
 		return nil, err
 	}
 
-	// kick watchdog timer as long as downloading makes progress
-	// cancel context to stop goroutine once response body is closed
-	resp.Body = newWatchdogReadCloser(resp.Body, w.chunkSize, kick, cancel, isTimeout)
+	if resp.Body != nil {
+		// kick watchdog timer as long as downloading makes progress
+		resp.Body = newWatchdogReadCloser(resp.Body, w.chunkSize, kick, cancel, isTimeout)
+		bodyWrapped = true
+	}
 	return resp, nil
 }
 
