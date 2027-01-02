@@ -3,6 +3,7 @@
 package fs
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"os/user"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/restic/restic/internal/data"
 	"github.com/restic/restic/internal/errors"
@@ -213,4 +215,148 @@ func TestLchown(t *testing.T) {
 		err = lchown(f, n, true, func(msg string) { t.Errorf("unexpected warning: %v", msg) })
 		rtest.OK(t, err)
 	})
+}
+
+func TestNodeMetadataNeedsRestore(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "dir")
+	rtest.OK(t, os.Mkdir(dir, 0755))
+	// explicitly set mode, the umask may have restricted the permissions
+	rtest.OK(t, os.Chmod(dir, 0755))
+	modtime := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	rtest.OK(t, os.Chtimes(dir, modtime, modtime))
+
+	var warnings []string
+	warn := func(msg string) { warnings = append(warnings, msg) }
+	// exclude all xattrs from the comparison: the test system may attach
+	// its own attributes (e.g. security.selinux) which are covered by the
+	// xattr-specific tests instead
+	noXattrs := func(string) bool { return false }
+
+	matching := &data.Node{
+		Name:    "dir",
+		Type:    data.NodeTypeDir,
+		Mode:    0755 | os.ModeDir,
+		ModTime: modtime,
+		UID:     uint32(os.Getuid()),
+		GID:     uint32(os.Getgid()),
+	}
+
+	rtest.Assert(t, !NodeMetadataNeedsRestore(matching, dir, warn, noXattrs, false),
+		"matching dir must not need a restore")
+	rtest.Equals(t, 0, len(warnings))
+
+	// a node identical except for a zero timestamp (the serialization
+	// default) must be detected as different
+	changed := *matching
+	changed.ModTime = time.Time{}
+	rtest.Assert(t, NodeMetadataNeedsRestore(&changed, dir, warn, noXattrs, false),
+		"different mtime must need a restore")
+	rtest.Equals(t, 0, len(warnings))
+
+	changed = *matching
+	changed.Mode = 0700 | os.ModeDir
+	rtest.Assert(t, NodeMetadataNeedsRestore(&changed, dir, warn, noXattrs, false),
+		"different mode must need a restore")
+	rtest.Equals(t, 0, len(warnings))
+
+	// ownership that differs from the desired state
+	changed = *matching
+	changed.UID = 0
+	changed.GID = 0
+	needsRestore := NodeMetadataNeedsRestore(&changed, dir, warn, noXattrs, false)
+	switch {
+	case os.Geteuid() == 0:
+		rtest.Assert(t, needsRestore, "root can change the owner, so a restore is needed")
+		rtest.Equals(t, 0, len(warnings))
+	case hasCapability(capChown):
+		rtest.Assert(t, needsRestore, "CAP_CHOWN allows changing the owner, so a restore is needed")
+		rtest.Equals(t, 0, len(warnings))
+	default:
+		rtest.Assert(t, !needsRestore,
+			"an unprivileged user cannot change the owner, so no restore is needed")
+		rtest.Assert(t, len(warnings) > 0, "expected a warning for the un-appliable ownership change")
+	}
+	warnings = nil
+
+	// a missing path can never be proven unchanged
+	rtest.Assert(t, NodeMetadataNeedsRestore(matching, filepath.Join(dir, "nonexistent"), warn, noXattrs, false),
+		"missing path must need a restore")
+}
+
+// processGroups returns the ids of the groups the current process is a member
+// of, that is its effective gid and its supplementary groups.
+func processGroups(t testing.TB) []uint32 {
+	t.Helper()
+
+	groups := []uint32{uint32(os.Getegid())}
+	supplementary, err := os.Getgroups()
+	rtest.OK(t, err)
+	for _, g := range supplementary {
+		if g >= 0 {
+			groups = append(groups, uint32(g))
+		}
+	}
+	return groups
+}
+
+// groupWithoutMembership returns a gid that the current process is not a
+// member of.
+func groupWithoutMembership(t testing.TB) uint32 {
+	t.Helper()
+
+	members := processGroups(t)
+	for gid := uint32(1); gid < 100000; gid++ {
+		found := false
+		for _, m := range members {
+			if m == gid {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return gid
+		}
+	}
+	t.Fatal("no gid without membership found")
+	return 0
+}
+
+func TestMemberOfGroup(t *testing.T) {
+	// The effective gid and all supplementary groups of the process are
+	// groups the process is a member of. These are the groups the kernel
+	// accepts when the group of a file is changed.
+	for _, gid := range processGroups(t) {
+		rtest.Assert(t, memberOfGroup(gid),
+			fmt.Sprintf("the process must be a member of group %d", gid))
+	}
+
+	// A group the process is not a member of must not be reported as one.
+	other := groupWithoutMembership(t)
+	rtest.Assert(t, !memberOfGroup(other),
+		fmt.Sprintf("the process must not be a member of group %d", other))
+}
+
+// TestMemberOfGroupMatchesKernel compares the group membership reported by
+// memberOfGroup with the group membership enforced by the kernel: lchown(2)
+// only allows changing the group of a file to a group of which the calling
+// process is a member.
+func TestMemberOfGroupMatchesKernel(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("the superuser may change the group of any file")
+	}
+
+	file := filepath.Join(t.TempDir(), "file")
+	rtest.OK(t, os.WriteFile(file, []byte("content"), 0600))
+
+	candidates := append(processGroups(t), groupWithoutMembership(t))
+	for _, gid := range candidates {
+		// reset the group of the file, otherwise lchown(2) does not change
+		// anything and succeeds without checking the group membership
+		rtest.OK(t, os.Lchown(file, os.Geteuid(), os.Getegid()))
+
+		err := os.Lchown(file, os.Geteuid(), int(gid))
+		kernelAllows := err == nil
+		rtest.Equals(t, kernelAllows, memberOfGroup(gid),
+			fmt.Sprintf("membership of group %d must match the kernel", gid))
+	}
 }
