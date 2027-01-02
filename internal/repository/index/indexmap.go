@@ -300,6 +300,33 @@ func (h *hashedArrayTree) Size() uint {
 	return h.size
 }
 
+// blocks returns an iterator over contiguous slices of valid entries in the HAT,
+// excluding the sentinel entry at index 0.
+func (h *hashedArrayTree) blocks() iter.Seq[[]indexEntry] {
+	return func(yield func([]indexEntry) bool) {
+		if h.size <= 1 {
+			return
+		}
+		remaining := h.size
+		for b, block := range h.blockList {
+			if remaining == 0 {
+				return
+			}
+			end := min(remaining, h.blockSize)
+			start := uint(0)
+			if b == 0 {
+				start = 1
+			}
+			if start < end {
+				if !yield(block[start:end]) {
+					return
+				}
+			}
+			remaining -= end
+		}
+	}
+}
+
 func (h *hashedArrayTree) preallocate(numEntries uint) {
 	idx, _ := h.index(numEntries - 1)
 	for int(idx) >= len(h.blockList) {
