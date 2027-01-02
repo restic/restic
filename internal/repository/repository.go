@@ -262,6 +262,15 @@ func (r *Repository) LoadBlob(ctx context.Context, bh restic.BlobHandle, buf []b
 		return nil, errors.Errorf("id %v not found in repository", bh.ID)
 	}
 
+	// check that all index entries agree on the plaintext length, as restore
+	// and mount derive the position of a blob within a file from this length
+	plaintextLength := blobs[0].PlaintextLength()
+	for _, pb := range blobs[1:] {
+		if pb.PlaintextLength() != plaintextLength {
+			return nil, errors.Errorf("index contains different lengths for blob %v", bh)
+		}
+	}
+
 	// try cached pack files first
 	sortCachedPacksFirst(r.cache, blobs)
 
@@ -1106,7 +1115,9 @@ type loadBlobFn func(ctx context.Context, bh restic.BlobHandle, buf []byte) ([]b
 const maxUnusedRange = 1 * 1024 * 1024
 
 // LoadBlobsFromPack loads the listed blobs from the specified pack file. The plaintext blob is passed to
-// the handleBlobFn callback or an error if decryption failed or the blob hash does not match.
+// the handleBlobFn callback. If decryption fails, the blob hash does not match or the plaintext length
+// differs from the index entry, an error is also passed. The plaintext may still be present then (e.g.
+// for hash or length mismatches), allowing callers to salvage the data (e.g. repair packs).
 // handleBlobFn is called at most once for each blob. If the callback returns an error,
 // then LoadBlobsFromPack will abort and not retry it. The buf passed to the callback is only valid within
 // this specific call. The callback must not keep a reference to buf.
@@ -1121,8 +1132,22 @@ func (r *Repository) LoadBlobsFromPack(ctx context.Context, packID restic.ID, ha
 func (r *Repository) blobsInPack(packID restic.ID, handles []restic.BlobHandle) (pack.Blobs, error) {
 	blobs := make(pack.Blobs, 0, len(handles))
 	for _, h := range handles {
+		pbs := r.idx.Lookup(h)
+		if len(pbs) == 0 {
+			return nil, errors.Errorf("blob %v not found in pack %v", h, packID)
+		}
+
+		// check that all index entries agree on the plaintext length, as restore
+		// and mount derive the position of a blob within a file from this length
+		dataLength := pbs[0].PlaintextLength()
+		for _, pb := range pbs[1:] {
+			if pb.PlaintextLength() != dataLength {
+				return nil, errors.Errorf("index contains different lengths for blob %v", h)
+			}
+		}
+
 		found := false
-		for _, pb := range r.idx.Lookup(h) {
+		for _, pb := range pbs {
 			if pb.PackID().Equal(packID) {
 				blobs = append(blobs, pb.Blob)
 				found = true
@@ -1379,6 +1404,13 @@ func (b *packBlobIterator) Next() (packBlobValue, error) {
 			err = fmt.Errorf("read blob %v from pack %v: wrong data returned, hash is %v",
 				h, b.packID.String(), id)
 		}
+	}
+	if err == nil && uint(len(plaintext)) != entry.DataLength() {
+		// restore and mount derive the position of a blob within a file from this length.
+		// The plaintext is still returned so that `repair packs` can rewrite the pack.
+		debug.Log("blob %v has length %d, index claims %d", h, len(plaintext), entry.DataLength())
+		err = fmt.Errorf("blob %v has length %d, but the index claims %d",
+			h, len(plaintext), entry.DataLength())
 	}
 
 	return packBlobValue{entry.BlobHandle, plaintext, err}, nil

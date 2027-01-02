@@ -151,6 +151,67 @@ func TestFuseFile(t *testing.T) {
 	}
 }
 
+// TestFuseFileWrongBlobLength reads a file which contains a blob that is
+// longer than its index entry claims. As the position of the following blobs
+// is derived from that length, the file must not be readable.
+func TestFuseFileWrongBlobLength(t *testing.T) {
+	for _, duplicate := range []bool{false, true} {
+		t.Run(fmt.Sprintf("duplicate=%v", duplicate), func(t *testing.T) {
+			repo := repository.TestRepository(t)
+			ctx := t.Context()
+
+			parts := [][]byte{
+				bytes.Repeat([]byte("first"), 100),
+				bytes.Repeat([]byte("wrong"), 100),
+				bytes.Repeat([]byte("third"), 100),
+			}
+			repository.TestSaveBlobWithUncompressedLength(t, repo, parts[1], len(parts[1])-10)
+
+			var content restic.IDs
+			var memfile []byte
+			rtest.OK(t, repo.WithBlobUploader(ctx, func(ctx context.Context, uploader restic.BlobSaverWithAsync) error {
+				for _, part := range parts {
+					// if duplicate is set, the index also contains an entry with the correct length
+					id, _, _, err := uploader.SaveBlob(ctx, restic.DataBlob, part, restic.ID{}, duplicate)
+					rtest.OK(t, err)
+					content = append(content, id)
+					memfile = append(memfile, part...)
+				}
+				return nil
+			}))
+
+			node := &data.Node{
+				Name:    "foo",
+				Inode:   23,
+				Mode:    0742,
+				Size:    uint64(len(memfile)),
+				Content: content,
+			}
+			root := &Root{repo: repo, blobCache: bloblru.New(blobCacheSize)}
+			f, err := newFile(root, func() {}, inodeFromNode(1, node), node)
+			rtest.OK(t, err)
+			of, err := f.Open(ctx, nil, nil)
+			if duplicate {
+				// contradictory index entries are detected at Open time
+				rtest.Assert(t, err != nil && strings.Contains(err.Error(), "different lengths"), "expected error for contradicting lengths, got: %v", err)
+				return
+			}
+			rtest.OK(t, err)
+
+			// read the file sequentially in small chunks, like a file copy does
+			var buf []byte
+			for offset := 0; offset < len(memfile) && err == nil; offset += 64 {
+				req := &fuse.ReadRequest{Offset: int64(offset), Size: 64}
+				resp := &fuse.ReadResponse{Data: make([]byte, 64)}
+				err = of.(fs.HandleReader).Read(ctx, req, resp)
+				buf = append(buf, resp.Data...)
+			}
+			rtest.Assert(t, err != nil || bytes.Equal(memfile, buf), "read returned wrong data without an error")
+			rtest.Assert(t, err != nil && strings.Contains(err.Error(), "but the index claims"), "expected length error, got: %v", err)
+		})
+	}
+}
+
 func TestFuseDir(t *testing.T) {
 	repo := repository.TestRepository(t)
 

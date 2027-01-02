@@ -1,6 +1,7 @@
 package repository_test
 
 import (
+	"bytes"
 	"context"
 	"math/rand"
 	"testing"
@@ -36,25 +37,26 @@ func TestRepairBrokenPack(t *testing.T) {
 func testRepairBrokenPack(t *testing.T, version uint) {
 	tests := []struct {
 		name   string
-		damage func(t *testing.T, random *rand.Rand, repo *repository.Repository, be backend.Backend, packsBefore restic.IDSet) (restic.IDSet, restic.BlobSet)
+		damage func(t *testing.T, random *rand.Rand, repo *repository.Repository, be backend.Backend, packsBefore restic.IDSet) (toRepair restic.IDSet, expectedMissing restic.BlobSet, expectedNew restic.BlobSet)
 	}{
 		{
 			"valid pack",
-			func(t *testing.T, random *rand.Rand, repo *repository.Repository, be backend.Backend, packsBefore restic.IDSet) (restic.IDSet, restic.BlobSet) {
-				return packsBefore, restic.NewBlobSet()
+			func(t *testing.T, random *rand.Rand, repo *repository.Repository, be backend.Backend, packsBefore restic.IDSet) (restic.IDSet, restic.BlobSet, restic.BlobSet) {
+				return packsBefore, restic.NewBlobSet(), restic.NewBlobSet()
 			},
 		},
 		{
 			"broken pack",
-			func(t *testing.T, random *rand.Rand, repo *repository.Repository, be backend.Backend, packsBefore restic.IDSet) (restic.IDSet, restic.BlobSet) {
-				wrongBlob := createRandomWrongBlob(t, random, repo)
+			func(t *testing.T, random *rand.Rand, repo *repository.Repository, be backend.Backend, packsBefore restic.IDSet) (restic.IDSet, restic.BlobSet, restic.BlobSet) {
+				wrongBlob, salvagedBlob := createRandomWrongBlob(t, random, repo)
 				damagedPacks := findPacksForBlobs(t, repo, restic.NewBlobSet(wrongBlob))
-				return damagedPacks, restic.NewBlobSet(wrongBlob)
+				// the original blob ID is lost, the corrupted data is salvaged under its actual hash
+				return damagedPacks, restic.NewBlobSet(wrongBlob), restic.NewBlobSet(salvagedBlob)
 			},
 		},
 		{
 			"partially broken pack",
-			func(t *testing.T, random *rand.Rand, repo *repository.Repository, be backend.Backend, packsBefore restic.IDSet) (restic.IDSet, restic.BlobSet) {
+			func(t *testing.T, random *rand.Rand, repo *repository.Repository, be backend.Backend, packsBefore restic.IDSet) (restic.IDSet, restic.BlobSet, restic.BlobSet) {
 				// damage one of the pack files
 				damagedID := packsBefore.List()[0]
 				replaceFile(t, be, backend.Handle{Type: backend.PackFile, Name: damagedID.String()},
@@ -72,11 +74,11 @@ func testRepairBrokenPack(t *testing.T, version uint) {
 					}
 				}
 
-				return restic.NewIDSet(damagedID), restic.NewBlobSet(damagedBlob)
+				return restic.NewIDSet(damagedID), restic.NewBlobSet(damagedBlob), restic.NewBlobSet()
 			},
 		}, {
 			"truncated pack",
-			func(t *testing.T, random *rand.Rand, repo *repository.Repository, be backend.Backend, packsBefore restic.IDSet) (restic.IDSet, restic.BlobSet) {
+			func(t *testing.T, random *rand.Rand, repo *repository.Repository, be backend.Backend, packsBefore restic.IDSet) (restic.IDSet, restic.BlobSet, restic.BlobSet) {
 				// damage one of the pack files
 				damagedID := packsBefore.List()[0]
 				replaceFile(t, be, backend.Handle{Type: backend.PackFile, Name: damagedID.String()},
@@ -92,11 +94,11 @@ func testRepairBrokenPack(t *testing.T, version uint) {
 						damagedBlobs.Insert(pb.Handle())
 					}
 				}
-				return restic.NewIDSet(damagedID), damagedBlobs
+				return restic.NewIDSet(damagedID), damagedBlobs, restic.NewBlobSet()
 			},
 		}, {
 			"unindexed pack",
-			func(t *testing.T, random *rand.Rand, repo *repository.Repository, be backend.Backend, packsBefore restic.IDSet) (restic.IDSet, restic.BlobSet) {
+			func(t *testing.T, random *rand.Rand, repo *repository.Repository, be backend.Backend, packsBefore restic.IDSet) (restic.IDSet, restic.BlobSet, restic.BlobSet) {
 				// remove one pack file from the index
 				unindexID := packsBefore.List()[0]
 				h := backend.Handle{Type: backend.PackFile, Name: unindexID.String()}
@@ -108,7 +110,7 @@ func testRepairBrokenPack(t *testing.T, version uint) {
 
 				rtest.OK(t, be.Save(context.TODO(), h, backend.NewByteReader(buf, be.Hasher())))
 
-				return restic.NewIDSet(unindexID), restic.NewBlobSet()
+				return restic.NewIDSet(unindexID), restic.NewBlobSet(), restic.NewBlobSet()
 			},
 		},
 	}
@@ -126,7 +128,7 @@ func testRepairBrokenPack(t *testing.T, version uint) {
 			packsBefore := listPacks(t, repo)
 			blobsBefore := listBlobs(repo)
 
-			toRepair, damagedBlobs := test.damage(t, random, repo, be, packsBefore)
+			toRepair, expectedMissing, expectedNew := test.damage(t, random, repo, be, packsBefore)
 
 			rtest.OK(t, repository.RepairPacks(context.TODO(), repo, toRepair, restic.NewNoopPrinter()))
 			// reload index
@@ -137,7 +139,55 @@ func testRepairBrokenPack(t *testing.T, version uint) {
 
 			rtest.Assert(t, len(packsAfter.Intersect(toRepair)) == 0, "some damaged packs were not removed")
 			rtest.Assert(t, len(packsBefore.Sub(toRepair).Sub(packsAfter)) == 0, "not-damaged packs were removed")
-			rtest.Assert(t, blobsBefore.Sub(damagedBlobs).Equals(blobsAfter), "diverging blob lists")
+
+			// build the expected blob set: remove missing blobs, add salvaged blobs
+			expected := blobsBefore.Sub(expectedMissing)
+			expected.Merge(expectedNew)
+			rtest.Assert(t, expected.Equals(blobsAfter), "diverging blob lists")
 		})
 	}
+}
+
+// TestRepairPacksWrongBlobLength checks that RepairPacks recovers a blob whose
+// content is intact but whose length differs from the index entry.
+func TestRepairPacksWrongBlobLength(t *testing.T) {
+	repo, _ := repository.TestRepositoryWithBackend(t, nil, 0, repository.Options{NoExtraVerify: true})
+	ctx := context.TODO()
+
+	// save a control blob with correct length
+	controlData := bytes.Repeat([]byte("control data "), 50)
+	var controlID restic.ID
+	rtest.OK(t, repo.WithBlobUploader(ctx, func(ctx context.Context, uploader restic.BlobSaverWithAsync) error {
+		var err error
+		controlID, _, _, err = uploader.SaveBlob(ctx, restic.DataBlob, controlData, restic.ID{}, false)
+		return err
+	}))
+
+	// save a blob with wrong uncompressed length in the index
+	wrongData := bytes.Repeat([]byte("wrong length data "), 50)
+	wrongID, wrongPackID := repository.TestSaveBlobWithUncompressedLength(t, repo, wrongData, len(wrongData)-10)
+
+	// verify that LoadBlob fails before repair
+	_, err := repo.LoadBlob(ctx, restic.BlobHandle{Type: restic.DataBlob, ID: wrongID}, nil)
+	rtest.Assert(t, err != nil, "expected LoadBlob to fail before repair, got nil")
+
+	// run repair packs on the affected pack
+	rtest.OK(t, repository.RepairPacks(ctx, repo, restic.NewIDSet(wrongPackID), restic.NewNoopPrinter()))
+
+	// reload index
+	rtest.OK(t, repo.LoadIndex(ctx, restic.NoopTerminalCounterFactory))
+
+	// verify that LoadBlob now succeeds
+	buf, err := repo.LoadBlob(ctx, restic.BlobHandle{Type: restic.DataBlob, ID: wrongID}, nil)
+	rtest.OK(t, err)
+	rtest.Assert(t, bytes.Equal(buf, wrongData), "recovered data mismatch: got %d bytes, want %d", len(buf), len(wrongData))
+
+	// verify the control blob is still intact
+	buf, err = repo.LoadBlob(ctx, restic.BlobHandle{Type: restic.DataBlob, ID: controlID}, nil)
+	rtest.OK(t, err)
+	rtest.Assert(t, bytes.Equal(buf, controlData), "control data mismatch")
+
+	// verify the old pack is gone
+	packsAfter := listPacks(t, repo)
+	rtest.Assert(t, !packsAfter.Has(wrongPackID), "damaged pack %v was not removed", wrongPackID)
 }

@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -186,6 +187,65 @@ func saveSnapshot(t testing.TB, repo restic.Repository, snapshot Snapshot, getGe
 var noopGetGenericAttributes = func(attr *FileAttributes, isDir bool) (genericAttributes map[data.GenericAttributeType]json.RawMessage) {
 	// No-op
 	return nil
+}
+
+// TestRestorerWrongBlobLength restores files containing a blob longer than its
+// index entry claims. Since blob positions derive from that length, the
+// restore must fail rather than write following blobs to the wrong position.
+func TestRestorerWrongBlobLength(t *testing.T) {
+	repo := repository.TestRepository(t)
+
+	wrong := strings.Repeat("wrong length ", 20)
+	// store the blob upfront, saveSnapshot does not save a second copy of it
+	repository.TestSaveBlobWithUncompressedLength(t, repo, []byte(wrong), len(wrong)-10)
+
+	var large []string
+	for i := range 2 * largeFileBlobCount {
+		large = append(large, fmt.Sprintf("part %d of the large file", i))
+	}
+	large[largeFileBlobCount] = wrong
+
+	files := map[string][]string{
+		"control": {"first blob", "second blob"},
+		"small":   {wrong, "second blob"},
+		"large":   large,
+	}
+	nodes := make(map[string]Node)
+	for name, parts := range files {
+		nodes[name] = File{DataParts: parts}
+	}
+	sn, _ := saveSnapshot(t, repo, Snapshot{Nodes: nodes}, noopGetGenericAttributes)
+
+	res := NewRestorer(repo, sn, Options{})
+	var lock sync.Mutex
+	failed := make(map[string]error)
+	res.Error = func(location string, err error) error {
+		lock.Lock()
+		defer lock.Unlock()
+		failed[filepath.Base(location)] = err
+		return nil
+	}
+
+	tempdir := rtest.TempDir(t)
+	_, err := res.RestoreTo(t.Context(), tempdir)
+	rtest.OK(t, err)
+
+	for name, parts := range files {
+		ferr, ok := failed[name]
+		if name == "control" {
+			rtest.Assert(t, !ok, "unexpected error for %v: %v", name, ferr)
+		}
+		if ok {
+			rtest.Assert(t, strings.Contains(ferr.Error(), "but the index claims"), "unexpected error for %v: %v", name, ferr)
+			continue
+		}
+
+		// a file restored without error must have the correct content
+		buf, err := os.ReadFile(filepath.Join(tempdir, name))
+		rtest.OK(t, err)
+		rtest.Assert(t, string(buf) == strings.Join(parts, ""), "file %v restored without error, but has wrong content", name)
+	}
+	rtest.Equals(t, 2, len(failed), "expected errors for exactly two files")
 }
 
 func TestRestorer(t *testing.T) {

@@ -277,6 +277,13 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 		case *repository.ErrMixedPack:
 			printer.S("%s", hint.Error())
 			summary.HintPrune = true
+		case *repository.ErrContradictoryBlobLength:
+			printer.E("%s", hint.Error())
+			for packID := range hint.Packs {
+				salvagePacks.Insert(packID)
+			}
+			errorsFound = true
+			summary.NumErrors++
 		default:
 			printer.E("error: %v\n", hint)
 			errorsFound = true

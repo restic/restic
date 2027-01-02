@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"path/filepath"
 	"strings"
@@ -257,4 +258,62 @@ func TestCheckerWarmup(t *testing.T) {
 
 	rtest.Assert(t, len(wBackend.handlesToWarmup) > 0, "found no handles to warmup")
 	rtest.Equals(t, wBackend.handlesToWarmup, wBackend.handlesAwaited, "expected to wait for all cold handles")
+}
+
+// TestCheckPackWrongUncompressedLength checks that reading a pack reports a
+// blob whose content is intact but whose length differs from the index entry.
+func TestCheckPackWrongUncompressedLength(t *testing.T) {
+	repo := TestRepository(t)
+
+	// control: a blob with the correct length is not reported
+	buf := bytes.Repeat([]byte("control"), 100)
+	TestSaveBlobWithUncompressedLength(t, repo, buf, len(buf))
+	errs := runReadPacks(newChecker(repo))
+	rtest.Assert(t, len(errs) == 0, "expected no errors, got: %v", errs)
+
+	for _, delta := range []int{-10, 10} {
+		buf := bytes.Repeat([]byte(fmt.Sprintf("data%d", delta)), 100)
+		blobID, packID := TestSaveBlobWithUncompressedLength(t, repo, buf, len(buf)+delta)
+
+		found := false
+		for _, err := range runReadPacks(newChecker(repo)) {
+			var packErr *ErrPackData
+			rtest.Assert(t, errors.As(err, &packErr), "expected ErrPackData, got: %T %v", err, err)
+			if packErr.PackID.Equal(packID) {
+				found = true
+				want := fmt.Sprintf("has length %d, but the index claims %d", len(buf), len(buf)+delta)
+				rtest.Assert(t, strings.Contains(err.Error(), want), "expected %q in: %v", want, err)
+				rtest.Assert(t, strings.Contains(err.Error(), blobID.Str()), "expected blob ID %v in: %v", blobID.Str(), err)
+			}
+		}
+		rtest.Assert(t, found, "wrong length %d of blob %v in pack %v not reported", len(buf)+delta, blobID, packID)
+	}
+}
+
+// TestCheckIndexContradictoryBlobLength checks that LoadIndex reports blobs
+// whose index entries disagree on the plaintext length.
+func TestCheckIndexContradictoryBlobLength(t *testing.T) {
+	repo, be := TestRepositoryWithBackend(t, nil, 0, Options{})
+
+	buf := bytes.Repeat([]byte("contradictory "), 50)
+	blobID, packID1 := TestSaveBlobWithUncompressedLength(t, repo, buf, len(buf))
+	_, packID2 := TestSaveBlobWithUncompressedLength(t, repo, buf, len(buf)-10)
+
+	// fresh repository: MasterIndex.Load skips already-loaded indexes
+	checkRepo := TestOpenBackend(t, be)
+	chkr := newChecker(checkRepo)
+	hints, errs := chkr.LoadIndex(context.TODO(), restic.NoopTerminalCounterFactory)
+	rtest.Assert(t, len(errs) == 0, "expected no errors, got: %v", errs)
+
+	found := false
+	for _, hint := range hints {
+		var contradictErr *ErrContradictoryBlobLength
+		if errors.As(hint, &contradictErr) {
+			found = true
+			rtest.Equals(t, blobID, contradictErr.Blob.ID)
+			rtest.Assert(t, contradictErr.Packs.Has(packID1), "expected pack %v in involved packs", packID1)
+			rtest.Assert(t, contradictErr.Packs.Has(packID2), "expected pack %v in involved packs", packID2)
+		}
+	}
+	rtest.Assert(t, found, "expected ErrContradictoryBlobLength hint for blob %v", blobID)
 }
