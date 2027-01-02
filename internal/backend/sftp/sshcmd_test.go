@@ -85,6 +85,24 @@ var sshcmdTests = []struct {
 		[]string{"host", "-l", "user", "-o", "ServerAliveInterval=99", "-o", "ServerAliveCountMax=99", "-i", "/path/to/id_rsa", "-s", "sftp"},
 		"",
 	},
+	{
+		Config{Command: `plink -v -s -P 22 -l backup -i C:\Users\user\Documents\backup_rsa.ppk 192.0.2.1 sftp`},
+		"plink",
+		[]string{"-v", "-s", "-P", "22", "-l", "backup", "-i", `C:\Users\user\Documents\backup_rsa.ppk`, "192.0.2.1", "sftp"},
+		"",
+	},
+	{
+		Config{Command: `C:\Temp\restic_sftp.bat`},
+		`C:\Temp\restic_sftp.bat`,
+		[]string{},
+		"",
+	},
+	{
+		Config{User: "user", Host: "host", Path: "/dir/subdir", Args: `-i C:\Users\user\.ssh\id_rsa`},
+		"ssh",
+		[]string{"host", "-l", "user", "-i", `C:\Users\user\.ssh\id_rsa`, "-s", "sftp"},
+		"",
+	},
 }
 
 func TestBuildSSHCommand(t *testing.T) {
