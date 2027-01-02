@@ -154,6 +154,14 @@ func createFile(path string, createSize int64, sparse bool, allowRecursiveDelete
 
 func ensureSize(f *os.File, fi os.FileInfo, createSize int64, sparse bool) (*os.File, error) {
 	if sparse {
+		if fi.Size() > 0 && createSize > 0 {
+			// Discard pre-existing content before truncateSparse so sparse writes
+			// skipping zero regions cannot leave stale data behind.
+			if err := f.Truncate(0); err != nil {
+				_ = f.Close()
+				return nil, err
+			}
+		}
 		err := truncateSparse(f, createSize)
 		if err != nil {
 			_ = f.Close()

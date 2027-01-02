@@ -3,7 +3,9 @@
 package restorer
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/restic/chunker"
 	"github.com/restic/restic/internal/repository"
+	"github.com/restic/restic/internal/restic"
 	rtest "github.com/restic/restic/internal/test"
 )
 
@@ -186,5 +190,66 @@ func TestRestorerOverwriteHardlinkedPartial(t *testing.T) {
 		// restore the old file content and link again for the next round
 		rtest.OK(t, os.Remove(target))
 		rtest.OK(t, os.Link(linked, target))
+	}
+}
+
+func TestRestorerSparseOverwriteUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses file read permissions")
+	}
+
+	repo := repository.TestRepository(t)
+	zeroChunkData := strings.Repeat("\x00", chunker.MinSize)
+
+	singleLeading := strings.Repeat("\x00", 14) + "X"
+	singleZeros := strings.Repeat("\x00", 16)
+	multiParts := []string{zeroChunkData, "middle-non-zero", zeroChunkData}
+	multiExpected := strings.Join(multiParts, "")
+
+	sn, _ := saveSnapshot(t, repo, Snapshot{
+		Nodes: map[string]Node{
+			"leading": File{Data: singleLeading, Mode: 0o600},
+			"zeros":   File{Data: singleZeros, Mode: 0o600},
+			"multi":   File{DataParts: multiParts, Mode: 0o600},
+		},
+	}, noopGetGenericAttributes)
+
+	expected := map[string]string{
+		"leading": singleLeading,
+		"zeros":   singleZeros,
+		"multi":   multiExpected,
+	}
+
+	for _, mode := range []fs.FileMode{0o000, 0o200} {
+		t.Run(fmt.Sprintf("mode_%04o", mode), func(t *testing.T) {
+			tempdir := t.TempDir()
+			stale := map[string][]byte{
+				"leading": []byte("stale-stale-sta"),
+				"zeros":   []byte("stale-stale-stale-data"),
+				"multi":   bytes.Repeat([]byte("S"), 2*chunker.MinSize+1024),
+			}
+			for name, data := range stale {
+				p := filepath.Join(tempdir, name)
+				rtest.OK(t, os.WriteFile(p, data, 0o600))
+				rtest.OK(t, os.Chmod(p, mode))
+			}
+
+			ctx := t.Context()
+			res := NewRestorer(repo, sn, Options{Sparse: true, Overwrite: OverwriteAlways})
+			countRestoredFiles, err := res.RestoreTo(ctx, tempdir)
+			rtest.OK(t, err)
+			rtest.Equals(t, uint64(len(expected)), countRestoredFiles)
+
+			nverified, err := res.VerifyFiles(ctx, tempdir, countRestoredFiles, restic.NoopCounter)
+			rtest.OK(t, err)
+			rtest.Equals(t, len(expected), nverified)
+
+			for name, want := range expected {
+				got, err := os.ReadFile(filepath.Join(tempdir, name))
+				rtest.OK(t, err)
+				rtest.Equals(t, len(want), len(got))
+				rtest.Assert(t, bytes.Equal([]byte(want), got), "unexpected content for %s", name)
+			}
+		})
 	}
 }

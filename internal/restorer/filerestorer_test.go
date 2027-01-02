@@ -6,10 +6,12 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/restic/chunker"
 	"github.com/restic/restic/internal/errors"
 	"github.com/restic/restic/internal/feature"
 	"github.com/restic/restic/internal/repository"
@@ -418,4 +420,70 @@ func TestFatalDownloadError(t *testing.T) {
 
 	rtest.Assert(t, len(errors) == 1, "unexpected number of restore errors, expected: 1, got: %v", len(errors))
 	rtest.Assert(t, errors[0] == "file2", "expected error for file2, got: %v", errors[0])
+}
+
+func TestFileRestorerSparseOverwriteUnverified(t *testing.T) {
+	zeroChunk := repository.TestRepository(t).ChunkerFactory().ZeroChunk()
+	zeroChunkData := strings.Repeat("\x00", chunker.MinSize)
+	rtest.Equals(t, zeroChunk, restic.Hash([]byte(zeroChunkData)))
+
+	tests := []struct {
+		name  string
+		blobs []TestBlob
+		stale []byte
+	}{
+		{
+			name: "single-blob-leading-zeros",
+			blobs: []TestBlob{
+				{data: strings.Repeat("\x00", 14) + "X", pack: "pack1"},
+			},
+			stale: []byte("stale-stale-sta"),
+		},
+		{
+			name: "single-blob-all-zeros",
+			blobs: []TestBlob{
+				{data: strings.Repeat("\x00", 16), pack: "pack1"},
+			},
+			stale: []byte("stale-stale-stale-data"),
+		},
+		{
+			name: "multi-blob-zero-chunk-shorter-stale",
+			blobs: []TestBlob{
+				{data: zeroChunkData, pack: "pack1"},
+				{data: "middle-non-zero", pack: "pack2"},
+				{data: zeroChunkData, pack: "pack1"},
+			},
+			stale: bytes.Repeat([]byte("S"), chunker.MinSize/2),
+		},
+		{
+			name: "multi-blob-zero-chunk-longer-stale",
+			blobs: []TestBlob{
+				{data: zeroChunkData, pack: "pack1"},
+				{data: "middle-non-zero", pack: "pack2"},
+				{data: zeroChunkData, pack: "pack1"},
+			},
+			stale: bytes.Repeat([]byte("L"), 2*chunker.MinSize+1024),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tempdir := t.TempDir()
+			repo := newTestRepo([]TestFile{{name: "file", blobs: tc.blobs}})
+			expected := []byte(repo.fileContent(repo.files[0]))
+
+			target := filepath.Join(tempdir, "file")
+			rtest.OK(t, os.WriteFile(target, tc.stale, 0o600))
+
+			r := newFileRestorer(tempdir, repo.loader, repo.Lookup, 2, true, false, repo.StartWarmup, nil, zeroChunk)
+			r.addFile("file", repo.files[0].blobs.(restic.IDs), int64(len(expected)), nil)
+
+			rtest.OK(t, r.restoreFiles(t.Context()))
+
+			got, err := os.ReadFile(target)
+			rtest.OK(t, err)
+			rtest.Equals(t, len(expected), len(got))
+			rtest.Assert(t, bytes.Equal(expected, got), "restored content mismatch for %s", tc.name)
+		})
+	}
 }

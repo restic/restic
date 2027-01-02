@@ -127,7 +127,9 @@ func TestCreateFile(t *testing.T) {
 		{5, false},
 		{21, false},
 		{100, false},
+		{0, true},
 		{5, true},
+		{19, true},
 		{21, true},
 		{100, true},
 	}
@@ -145,6 +147,11 @@ func TestCreateFile(t *testing.T) {
 					rtest.Assert(t, fi.Mode().IsRegular(), "wrong filetype %v", fi.Mode())
 					rtest.Assert(t, fi.Size() <= test.size, "unexpected file size expected %v, got %v", test.size, fi.Size())
 					rtest.OK(t, f.Close())
+					if test.isSparse {
+						data, err := os.ReadFile(path)
+						rtest.OK(t, err)
+						rtest.Equals(t, make([]byte, test.size), data)
+					}
 					if sc.check != nil {
 						sc.check(t, path)
 					}
