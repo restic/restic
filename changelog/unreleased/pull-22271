@@ -1,0 +1,14 @@
+Bugfix: Treat locks of ended processes as stale on Windows
+
+On Windows, a process that has ended stays known to the system for as long
+as another program holds a handle to it, for example an antivirus scan or the
+program that started restic. Restic only checked that the process could be
+opened, so the lock of a restic process that had ended was not considered
+stale, and `unlock` kept it until the handle was closed or the lock was 30
+minutes old. Restic now checks whether the process has ended.
+
+The lock of a restic process running under another account, which restic may
+not open, was considered stale although that process was still running. Such a
+lock is now considered held.
+
+https://github.com/restic/restic/pull/22271
