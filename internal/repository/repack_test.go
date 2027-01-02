@@ -61,19 +61,21 @@ func createRandomBlobs(t testing.TB, random *rand.Rand, repo restic.Repository, 
 	}
 }
 
-func createRandomWrongBlob(t testing.TB, random *rand.Rand, repo restic.Repository) restic.BlobHandle {
+func createRandomWrongBlob(t testing.TB, random *rand.Rand, repo restic.Repository) (wrongBlob, salvagedBlob restic.BlobHandle) {
 	length := randomSize(random, 10*1024, 1024*1024) // 10KiB to 1MiB of data
 	buf := make([]byte, length)
 	random.Read(buf)
 	id := restic.Hash(buf)
 	// invert first data byte
 	buf[0] ^= 0xff
+	salvagedID := restic.Hash(buf)
 
 	rtest.OK(t, repo.WithBlobUploader(context.TODO(), func(ctx context.Context, uploader restic.BlobSaverWithAsync) error {
 		_, _, _, err := uploader.SaveBlob(ctx, restic.DataBlob, buf, id, false)
 		return err
 	}))
-	return restic.BlobHandle{ID: id, Type: restic.DataBlob}
+	return restic.BlobHandle{ID: id, Type: restic.DataBlob},
+		restic.BlobHandle{ID: salvagedID, Type: restic.DataBlob}
 }
 
 // selectBlobs splits the list of all blobs randomly into two lists. A blob

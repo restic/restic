@@ -99,12 +99,16 @@ func resolveBlobsForPacks(ctx context.Context, repo *Repository, ids restic.IDSe
 
 func reuploadBlobsFromPack(ctx context.Context, repo *Repository, packID restic.ID, blobs pack.Blobs, printer restic.Printer, uploader restic.BlobSaverWithAsync) error {
 	err := repo.loadBlobsFromPack(ctx, packID, blobs, func(blob restic.BlobHandle, buf []byte, err error) error {
-		if err != nil {
+		if err != nil && len(buf) == 0 {
 			printer.E("failed to load blob %v: %v", blob.ID, err)
 			return nil
 		}
+		damagedBlob := err != nil
 		id, _, _, err := uploader.SaveBlob(ctx, blob.Type, buf, restic.ID{}, true)
-		if err == nil && !id.Equal(blob.ID) {
+		// Don't verify the blob ID for a damaged blob: uploading whatever was
+		// read allows salvaging it if it is still referenced somewhere, otherwise
+		// a later prune run cleans it up.
+		if !damagedBlob && err == nil && !id.Equal(blob.ID) {
 			panic("pack id mismatch during upload")
 		}
 		return err
