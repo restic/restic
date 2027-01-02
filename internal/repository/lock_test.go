@@ -13,6 +13,7 @@ import (
 
 	"github.com/restic/restic/internal/backend"
 	"github.com/restic/restic/internal/backend/mem"
+	"github.com/restic/restic/internal/backend/retry"
 	"github.com/restic/restic/internal/debug"
 	"github.com/restic/restic/internal/restic"
 	rtest "github.com/restic/restic/internal/test"
@@ -36,7 +37,7 @@ func openLockTestRepo(t *testing.T, wrapper backendWrapper) (*Repository, backen
 }
 
 func checkedLockRepo(ctx context.Context, t *testing.T, repo *Repository, lockerInst *locker, retryLock time.Duration) (func(), context.Context) {
-	unlock, wrappedCtx, err := lockerInst.Lock(ctx, repo, false, retryLock, func(msg string) {}, func(format string, args ...any) {})
+	unlock, wrappedCtx, err := lockerInst.Lock(ctx, repo, false, retryLock, func(msg string) {}, func(format string, args ...any) {}, func(error) {})
 	rtest.OK(t, err)
 	rtest.OK(t, wrappedCtx.Err())
 	return unlock, wrappedCtx
@@ -74,14 +75,86 @@ func TestLockConflict(t *testing.T) {
 	repo, be := openLockTestRepo(t, nil)
 	repo2 := TestOpenBackend(t, be)
 
-	unlock, _, err := LockRepo(context.Background(), repo, true, 0, func(msg string) {}, func(format string, args ...any) {})
+	unlock, _, err := LockRepo(context.Background(), repo, true, 0, func(msg string) {}, func(format string, args ...any) {}, func(error) {})
 	rtest.OK(t, err)
 	defer unlock()
-	_, _, err = LockRepo(context.Background(), repo2, false, 0, func(msg string) {}, func(format string, args ...any) {})
+	_, _, err = LockRepo(context.Background(), repo2, false, 0, func(msg string) {}, func(format string, args ...any) {}, func(error) {})
 	if err == nil {
 		t.Fatal("second lock should have failed")
 	}
 	rtest.Assert(t, IsAlreadyLocked(err), "unexpected error %v", err)
+}
+
+type failLockRemoveBackend struct {
+	backend.Backend
+	removeAttempts int
+	failOnce       bool
+}
+
+func (b *failLockRemoveBackend) Remove(ctx context.Context, h backend.Handle) error {
+	if h.Type == backend.LockFile {
+		b.removeAttempts++
+		if !b.failOnce {
+			return fmt.Errorf("lock removal denied")
+		}
+		if b.removeAttempts == 1 {
+			return fmt.Errorf("temporary lock removal failure")
+		}
+	}
+	return b.Backend.Remove(ctx, h)
+}
+
+func TestLockCleanupReporting(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		fail      bool
+		transient bool
+	}{
+		{name: "success"},
+		{name: "failure", fail: true},
+		{name: "retry succeeds", transient: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var failingBackend *failLockRemoveBackend
+			repo, _ := openLockTestRepo(t, func(be backend.Backend) (backend.Backend, error) {
+				if tc.fail || tc.transient {
+					failingBackend = &failLockRemoveBackend{Backend: be, failOnce: tc.transient}
+					if tc.transient {
+						return retry.New(failingBackend, 5*time.Second, nil, nil), nil
+					}
+					return failingBackend, nil
+				}
+				return be, nil
+			})
+			var cleanupErrors []error
+			unlock, _, err := LockRepo(context.Background(), repo, false, 0, func(string) {}, func(string, ...any) {}, func(err error) {
+				cleanupErrors = append(cleanupErrors, err)
+			})
+			rtest.OK(t, err)
+			unlock()
+			unlock()
+
+			var lockCount int
+			rtest.OK(t, repo.List(context.Background(), restic.LockFile, func(restic.ID, int64) error {
+				lockCount++
+				return nil
+			}))
+			if tc.fail {
+				if len(cleanupErrors) != 1 || !strings.Contains(cleanupErrors[0].Error(), "lock removal denied") {
+					t.Fatalf("expected one cleanup error, got %v", cleanupErrors)
+				}
+				if lockCount != 1 {
+					t.Fatalf("expected one remaining lock, got %d", lockCount)
+				}
+			} else if len(cleanupErrors) != 0 || lockCount != 0 {
+				t.Fatalf("expected successful cleanup, got errors %v and %d locks", cleanupErrors, lockCount)
+			}
+			if tc.transient && failingBackend.removeAttempts != 2 {
+				t.Fatalf("expected two lock removal attempts, got %d", failingBackend.removeAttempts)
+			}
+		})
+	}
 }
 
 type writeOnceBackend struct {
@@ -392,14 +465,14 @@ func TestLockWaitTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		repo, _ := openLockTestRepo(t, nil)
 
-		elock, _, err := LockRepo(context.TODO(), repo, true, 0, func(msg string) {}, func(format string, args ...any) {})
+		elock, _, err := LockRepo(context.TODO(), repo, true, 0, func(msg string) {}, func(format string, args ...any) {}, func(error) {})
 		rtest.OK(t, err)
 		defer elock()
 
 		retryLock := 200 * time.Millisecond
 
 		start := time.Now()
-		_, _, err = LockRepo(context.TODO(), repo, false, retryLock, func(msg string) {}, func(format string, args ...any) {})
+		_, _, err = LockRepo(context.TODO(), repo, false, retryLock, func(msg string) {}, func(format string, args ...any) {}, func(error) {})
 		duration := time.Since(start)
 
 		rtest.Assert(t, err != nil,
@@ -416,7 +489,7 @@ func TestLockWaitCancel(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		repo, _ := openLockTestRepo(t, nil)
 
-		elock, _, err := LockRepo(context.TODO(), repo, true, 0, func(msg string) {}, func(format string, args ...any) {})
+		elock, _, err := LockRepo(context.TODO(), repo, true, 0, func(msg string) {}, func(format string, args ...any) {}, func(error) {})
 		rtest.OK(t, err)
 		defer elock()
 
@@ -427,7 +500,7 @@ func TestLockWaitCancel(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.TODO())
 		time.AfterFunc(cancelAfter, cancel)
 
-		_, _, err = LockRepo(ctx, repo, false, retryLock, func(msg string) {}, func(format string, args ...any) {})
+		_, _, err = LockRepo(ctx, repo, false, retryLock, func(msg string) {}, func(format string, args ...any) {}, func(error) {})
 		duration := time.Since(start)
 
 		rtest.Assert(t, err != nil,
@@ -444,7 +517,7 @@ func TestLockWaitSuccess(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		repo, _ := openLockTestRepo(t, nil)
 
-		elock, _, err := LockRepo(context.TODO(), repo, true, 0, func(msg string) {}, func(format string, args ...any) {})
+		elock, _, err := LockRepo(context.TODO(), repo, true, 0, func(msg string) {}, func(format string, args ...any) {}, func(error) {})
 		rtest.OK(t, err)
 
 		retryLock := 200 * time.Millisecond
@@ -454,7 +527,7 @@ func TestLockWaitSuccess(t *testing.T) {
 			elock()
 		})
 
-		unlock, _, err := LockRepo(context.TODO(), repo, false, retryLock, func(msg string) {}, func(format string, args ...any) {})
+		unlock, _, err := LockRepo(context.TODO(), repo, false, retryLock, func(msg string) {}, func(format string, args ...any) {}, func(error) {})
 		rtest.OK(t, err)
 		unlock()
 	})
