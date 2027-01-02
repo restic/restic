@@ -183,7 +183,7 @@ func (b *Local) Save(_ context.Context, h backend.Handle, rd backend.RewindReade
 
 	// Now sync the directory to commit the Rename.
 	if !syncNotSup {
-		err = fsyncDir(dir)
+		err = fsyncDirectory(dir)
 		if err != nil {
 			return errors.WithStack(err)
 		}
@@ -201,6 +201,8 @@ func (b *Local) Save(_ context.Context, h backend.Handle, rd backend.RewindReade
 }
 
 var tempFile = os.CreateTemp // Overridden by test.
+
+var fsyncDirectory = fsyncDir // Overridden by test.
 
 // Load runs fn with a reader that yields the contents of the file at h at the
 // given offset.
@@ -255,7 +257,18 @@ func (b *Local) Stat(_ context.Context, h backend.Handle) (backend.FileInfo, err
 func (b *Local) Remove(_ context.Context, h backend.Handle) error {
 	fn := b.Filename(h)
 
-	return removeFile(fn)
+	if err := removeFile(fn); err != nil {
+		return err
+	}
+
+	// Sync the parent directory to commit the removal, mirroring Save.
+	// Otherwise a power loss can resurrect the deleted file, e.g. a
+	// removed lock or a revoked key.
+	if err := fsyncDirectory(filepath.Dir(fn)); err != nil {
+		return errors.WithStack(err)
+	}
+
+	return nil
 }
 
 // List runs fn for each file in the backend which has the type t. When an
