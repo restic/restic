@@ -246,7 +246,7 @@ func statsWalkSnapshot(ctx context.Context, snapshot *data.Snapshot, repo restic
 }
 
 func statsWalkTree(repo restic.Loader, opts StatsOptions, stats *statsContainer, hardLinkIndex *data.HardlinkIndex[struct{}], progress *statsui.Progress) walker.WalkFunc {
-	return func(parentTreeID restic.ID, npath string, node *data.Node, nodeErr error) error {
+	return func(parentTreeID restic.ID, parentPath string, node *data.Node, nodeErr error) error {
 		if nodeErr != nil {
 			return nodeErr
 		}
@@ -272,7 +272,7 @@ func statsWalkTree(repo restic.Loader, opts StatsOptions, stats *statsContainer,
 					for _, blobID := range node.Content {
 						// ensure we have this file (by path) in our map; in this
 						// mode, a file is unique by both contents and path
-						nodePath := filepath.Join(npath, node.Name)
+						nodePath := filepath.Join(parentPath, node.Name)
 						progress.Update(0, 1, 0)
 						if _, ok := stats.fileBlobs[nodePath]; !ok {
 							stats.fileBlobs[nodePath] = restic.NewIDSet()

@@ -3,6 +3,7 @@ package walker
 import (
 	"errors"
 	"fmt"
+	"path"
 	"sort"
 	"testing"
 
@@ -78,16 +79,24 @@ func buildTreeMap(tree TestTree, m data.TestTreeMap) restic.ID {
 // something, and a function which will check the final result.
 type checkFunc func(t testing.TB) (walker WalkFunc, leaveDir func(path string) error, final func(testing.TB, error))
 
-// checkItemOrder ensures that the order of the 'path' arguments is the one passed in as 'want'.
+// For the initial call (node == nil) it returns "/", the path of the walk root,
+// and checks that the parent path is empty.
+func nodePath(t testing.TB, parentPath string, node *data.Node) string {
+	if node == nil {
+		if parentPath != "" {
+			t.Errorf("initial call with parent path %q, want empty", parentPath)
+		}
+		return "/"
+	}
+	return path.Join(parentPath, node.Name)
+}
+
+// checkItemOrder ensures that the order of the reconstructed node paths is the
+// one passed in as 'want'.
 func checkItemOrder(want []string) checkFunc {
 	pos := 0
 	return func(t testing.TB) (walker WalkFunc, leaveDir func(path string) error, final func(testing.TB, error)) {
-		walker = func(treeID restic.ID, path string, node *data.Node, err error) error {
-			if err != nil {
-				t.Errorf("error walking %v: %v", path, err)
-				return err
-			}
-
+		record := func(path string) error {
 			if pos >= len(want) {
 				t.Errorf("additional unexpected path found: %v", path)
 				return nil
@@ -100,8 +109,16 @@ func checkItemOrder(want []string) checkFunc {
 			return nil
 		}
 
+		walker = func(treeID restic.ID, parentPath string, node *data.Node, err error) error {
+			if err != nil {
+				t.Errorf("error walking %v: %v", parentPath, err)
+				return err
+			}
+			return record(nodePath(t, parentPath, node))
+		}
+
 		leaveDir = func(path string) error {
-			return walker(restic.ID{}, "leave: "+path, nil, nil)
+			return record("leave: " + path)
 		}
 
 		final = func(t testing.TB, err error) {
@@ -119,9 +136,9 @@ func checkItemOrder(want []string) checkFunc {
 func checkParentTreeOrder(want []string) checkFunc {
 	pos := 0
 	return func(t testing.TB) (walker WalkFunc, leaveDir func(path string) error, final func(testing.TB, error)) {
-		walker = func(treeID restic.ID, path string, node *data.Node, err error) error {
+		walker = func(treeID restic.ID, parentPath string, node *data.Node, err error) error {
 			if err != nil {
-				t.Errorf("error walking %v: %v", path, err)
+				t.Errorf("error walking %v: %v", parentPath, err)
 				return err
 			}
 
@@ -148,18 +165,14 @@ func checkParentTreeOrder(want []string) checkFunc {
 	}
 }
 
-// checkSkipFor returns ErrSkipNode if path is in skipFor, it checks that the
-// paths the walk func is called for are exactly the ones in wantPaths.
+// checkSkipFor returns ErrSkipNode if the reconstructed node path is in
+// skipFor, it checks that the paths the walk func is called for are exactly
+// the ones in wantPaths.
 func checkSkipFor(skipFor map[string]struct{}, wantPaths []string) checkFunc {
 	var pos int
 
 	return func(t testing.TB) (walker WalkFunc, leaveDir func(path string) error, final func(testing.TB, error)) {
-		walker = func(treeID restic.ID, path string, node *data.Node, err error) error {
-			if err != nil {
-				t.Errorf("error walking %v: %v", path, err)
-				return err
-			}
-
+		check := func(path string) error {
 			if pos >= len(wantPaths) {
 				t.Errorf("additional unexpected path found: %v", path)
 				return nil
@@ -177,8 +190,16 @@ func checkSkipFor(skipFor map[string]struct{}, wantPaths []string) checkFunc {
 			return nil
 		}
 
+		walker = func(treeID restic.ID, parentPath string, node *data.Node, err error) error {
+			if err != nil {
+				t.Errorf("error walking %v: %v", parentPath, err)
+				return err
+			}
+			return check(nodePath(t, parentPath, node))
+		}
+
 		leaveDir = func(path string) error {
-			return walker(restic.ID{}, "leave: "+path, nil, nil)
+			return check("leave: " + path)
 		}
 
 		final = func(t testing.TB, err error) {
@@ -196,15 +217,19 @@ func checkErrorReturned(errForPath string) checkFunc {
 	expectedErr := fmt.Errorf("error for %v", errForPath)
 
 	return func(t testing.TB) (walker WalkFunc, leaveDir func(path string) error, final func(testing.TB, error)) {
-		walker = func(treeID restic.ID, path string, node *data.Node, err error) error {
+		check := func(path string) error {
 			if path == errForPath {
 				return expectedErr
 			}
 			return nil
 		}
 
+		walker = func(treeID restic.ID, parentPath string, node *data.Node, err error) error {
+			return check(nodePath(t, parentPath, node))
+		}
+
 		leaveDir = func(path string) error {
-			return walker(restic.ID{}, "leave: "+path, nil, nil)
+			return check("leave: " + path)
 		}
 
 		final = func(t testing.TB, err error) {
@@ -491,7 +516,8 @@ func TestWalkEnforceTreeOrder(t *testing.T) {
 	var got []string
 	err := Walk(ctx, tm, root, WalkVisitor{
 		EnforceTreeOrder: true,
-		ProcessNode: func(_ restic.ID, path string, node *data.Node, err error) error {
+		ProcessNode: func(_ restic.ID, parentPath string, node *data.Node, err error) error {
+			path := nodePath(t, parentPath, node)
 			if errors.Is(err, data.ErrTreeNotOrdered) {
 				got = append(got, "skip:"+path)
 				return ErrSkipNode
