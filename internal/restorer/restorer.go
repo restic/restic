@@ -243,6 +243,20 @@ func (res *Restorer) traverseTreeInner(ctx context.Context, target, location str
 				return nil, hasRestored, errors.Errorf("Dir without subtree in tree %v", treeID.Str())
 			}
 
+			if selectedForRestore || childMayBeSelected {
+				// A non-directory item blocking this directory must not be
+				// replaced unless the overwrite behavior allows it. Skipping
+				// the subtree also prevents restoring children below the
+				// blocking item, e.g. through a symlink to another directory.
+				if fi, err := fs.Lstat(nodeTarget); err == nil && !fi.IsDir() && !res.mayReplaceWithDir(node, fi) {
+					err = fmt.Errorf("failed to restore directory %q: not a directory", nodeTarget)
+					if err = res.sanitizeError(nodeLocation, err); err != nil {
+						return nil, hasRestored, err
+					}
+					continue
+				}
+			}
+
 			if selectedForRestore && visitor.enterDir != nil {
 				enterErr := visitor.enterDir(node, nodeTarget, nodeLocation)
 				if err = res.sanitizeError(nodeLocation, enterErr); err != nil {
@@ -256,20 +270,6 @@ func (res *Restorer) traverseTreeInner(ctx context.Context, target, location str
 					// restoring children below the blocking item could
 					// write outside the target, e.g. through a symlink
 					// to another directory.
-					continue
-				}
-			}
-
-			if visitor.enterDir != nil || visitor.leaveDir != nil {
-				// Passes without enterDir (or directories that are not
-				// selected themselves) still must not descend into a
-				// directory blocked by a non-directory item that may
-				// not be replaced.
-				if fi, err := fs.Lstat(nodeTarget); err == nil && !fi.IsDir() && !res.mayReplaceWithDir(node, fi) {
-					err = fmt.Errorf("cannot restore directory %q: path exists and is not a directory, and overwrite behavior %q does not allow replacing it", nodeTarget, res.opts.Overwrite.String())
-					if err = res.sanitizeError(nodeLocation, err); err != nil {
-						return nil, hasRestored, err
-					}
 					continue
 				}
 			}
@@ -362,30 +362,25 @@ func (res *Restorer) restoreHardlinkAt(node *data.Node, target, path, location s
 
 // mayReplaceWithDir reports whether an existing non-directory item at the
 // target of a snapshot directory may be removed to create the directory,
-// honoring the overwrite behavior. A nil node (for example for a parent
-// directory of a restored file) cannot prove that the directory is newer,
-// so it fails closed for OverwriteIfNewer.
+// honoring the overwrite behavior.
 func (res *Restorer) mayReplaceWithDir(node *data.Node, fi os.FileInfo) bool {
 	switch res.opts.Overwrite {
 	case OverwriteAlways, OverwriteIfChanged:
 		return true
 	case OverwriteIfNewer:
-		return node != nil && node.ModTime.After(fi.ModTime())
+		return node.ModTime.After(fi.ModTime())
 	default:
 		// OverwriteNever and invalid behaviors must not delete anything.
 		return false
 	}
 }
 
-func (res *Restorer) ensureDir(node *data.Node, target string) error {
+func (res *Restorer) ensureDir(target string) error {
 	fi, err := fs.Lstat(target)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("failed to check for directory: %w", err)
 	}
 	if err == nil && !fi.IsDir() {
-		if !res.mayReplaceWithDir(node, fi) {
-			return fmt.Errorf("cannot restore directory %q: path exists and is not a directory, and overwrite behavior %q does not allow replacing it", target, res.opts.Overwrite.String())
-		}
 		if res.opts.DryRun {
 			return nil
 		}
@@ -441,12 +436,12 @@ func (res *Restorer) RestoreTo(ctx context.Context, dst string) (uint64, error) 
 			if location != string(filepath.Separator) {
 				res.opts.Progress.AddFile(0)
 			}
-			return res.ensureDir(node, target)
+			return res.ensureDir(target)
 		},
 
 		visitNode: func(node *data.Node, target, location string) error {
 			debug.Log("first pass, visitNode: mkdir %q, leaveDir on second pass should restore metadata", location)
-			if err := res.ensureDir(nil, filepath.Dir(target)); err != nil {
+			if err := res.ensureDir(filepath.Dir(target)); err != nil {
 				return err
 			}
 
@@ -531,8 +526,8 @@ func (res *Restorer) RestoreTo(ctx context.Context, dst string) (uint64, error) 
 				// If a non-directory item blocked restoring this directory and
 				// the error was ignored, do not apply the directory metadata
 				// (or delete unexpected files) on top of the preserved item.
-				if fi, err := fs.Lstat(target); err == nil && !fi.IsDir() {
-					return fmt.Errorf("cannot restore directory %q: path exists and is not a directory", target)
+				if fi, err := fs.Lstat(target); err == nil && !fi.IsDir() && !(res.opts.DryRun && res.mayReplaceWithDir(node, fi)) {
+					return fmt.Errorf("failed to restore directory %q: not a directory", target)
 				}
 			}
 			if res.opts.Delete {

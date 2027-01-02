@@ -7,3 +7,4 @@ now keeps the existing file and reports an error for that directory
 instead.
 
 https://github.com/restic/restic/issues/22299
+https://github.com/restic/restic/pull/22301
