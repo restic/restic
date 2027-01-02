@@ -84,6 +84,7 @@ func ParseDuration(s string) (Duration, error) {
 	)
 
 	s = strings.TrimSpace(s)
+	seen := make(map[byte]bool)
 
 	for s != "" {
 		num, s, err = nextNumber(s)
@@ -95,7 +96,13 @@ func ParseDuration(s string) (Duration, error) {
 			return Duration{}, errors.Errorf("no unit found after number %d", num)
 		}
 
-		switch s[0] {
+		unit := s[0]
+		if seen[unit] {
+			return Duration{}, errors.Errorf("duplicate unit %q in duration", unit)
+		}
+		seen[unit] = true
+
+		switch unit {
 		case 'y':
 			d.Years = num
 		case 'm':
@@ -105,7 +112,7 @@ func ParseDuration(s string) (Duration, error) {
 		case 'h':
 			d.Hours = num
 		default:
-			return Duration{}, errors.Errorf("invalid unit %q found after number %d", s[0], num)
+			return Duration{}, errors.Errorf("invalid unit %q found after number %d", unit, num)
 		}
 
 		s = s[1:]

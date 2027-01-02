@@ -1,0 +1,8 @@
+Bugfix: Reject duplicate units in `forget` retention durations
+
+When a duration contained the same unit twice, `forget` used only the
+last value for that unit. For example, `--keep-within 30d1d` kept just
+one day of snapshots. Restic now rejects such durations before removing
+any snapshots.
+
+https://github.com/restic/restic/pull/22281

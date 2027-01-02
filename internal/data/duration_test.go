@@ -81,6 +81,8 @@ func TestParseDuration(t *testing.T) {
 		{input: "-7m5d", d: Duration{Months: -7, Days: 5}, output: "-7m5d"},
 		{input: "1y4m-5d-3h", d: Duration{Years: 1, Months: 4, Days: -5, Hours: -3}, output: "1y4m-5d-3h"},
 		{input: "2y7m-5d", d: Duration{Years: 2, Months: 7, Days: -5}, output: "2y7m-5d"},
+		{input: "30d1d", err: true},
+		{input: "0h1d2h", err: true},
 		{input: "2w", err: true},
 		{input: "1y4m3w1d", err: true},
 		{input: "s", err: true},
