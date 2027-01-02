@@ -262,6 +262,15 @@ func (r *Repository) LoadBlob(ctx context.Context, bh restic.BlobHandle, buf []b
 		return nil, errors.Errorf("id %v not found in repository", bh.ID)
 	}
 
+	// check that all index entries agree on the plaintext length, as restore
+	// and mount derive the position of a blob within a file from this length
+	plaintextLength := blobs[0].PlaintextLength()
+	for _, pb := range blobs[1:] {
+		if pb.PlaintextLength() != plaintextLength {
+			return nil, errors.Errorf("index contains different lengths for blob %v", bh)
+		}
+	}
+
 	// try cached pack files first
 	sortCachedPacksFirst(r.cache, blobs)
 
