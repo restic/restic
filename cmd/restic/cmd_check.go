@@ -349,8 +349,9 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 		chkr.Structure(ctx, bar, errChan)
 	})
 
+	missingSnapshotError := false
 	for err := range errChan {
-		errorsFound = true
+		printer.E("incoming %v", err)
 		switch e := err.(type) {
 		case *checker.TreeError:
 			printer.E("error for tree %v:\n", e.ID.Str())
@@ -358,12 +359,22 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 				summary.NumErrors++
 				printer.E("  %v\n", treeErr)
 			}
+			errorsFound = true
 		case *checker.SnapshotError:
+			missingSnapshotError = true
+			var noID *restic.NoIDByPrefixError
+			if errors.As(e.Message, &noID) {
+				printer.E("warning: snapshot ID %v not in repo, ignored", e.ID)
+				continue
+			}
+
 			printer.E("snapshot error %v: %v", e.ID, e.Message)
 			brokenSnapshots = append(brokenSnapshots, e.ID)
+			errorsFound = true
 		default:
 			summary.NumErrors++
 			printer.E("error: %v\n", err)
+			errorsFound = true
 		}
 	}
 
@@ -392,9 +403,12 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 		return summary, err
 	}
 
-	if readDataFilter != nil {
+	if readDataFilter != nil && !missingSnapshotError {
 		errChan := make(chan error)
 
+		if err := chkr.SelectPackfiles(ctx, &opts.SnapshotFilter, args, printer); err != nil {
+			return summary, err
+		}
 		go packChkr.ReadPacks(ctx, chkr.ReadPacksFilter(readDataFilter), printer, errChan)
 
 		for err := range errChan {
@@ -405,6 +419,8 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 				salvagePacks.Insert(err.PackID)
 			}
 		}
+	} else if len(args) > 0 {
+		printer.P("extra arguments %v not checked and ignored", args)
 	}
 
 	if len(salvagePacks) > 0 {
@@ -418,7 +434,7 @@ func runCheck(ctx context.Context, opts CheckOptions, gopts global.Options, args
 
 	if len(brokenSnapshots) > 0 {
 		printer.E("\nThe repository contains damaged snapshot files. These damaged files must be removed to repair the repository. This can be done using the following commands. Please read the troubleshooting guide at https://restic.readthedocs.io/en/stable/077_troubleshooting.html first.\n\n")
-		printer.E("restic repair snapshots --forget %s\n\n", strings.Join(brokenSnapshots, " "))
+		printer.E("restic repair snapshots --forget %s --no-cache\n\n", strings.Join(brokenSnapshots, " "))
 		printer.E("Damaged snapshot files can be caused by backend problems, hardware problems or bugs in restic. Please open an issue at https://github.com/restic/restic/issues/new/choose for further troubleshooting!\n")
 	}
 
