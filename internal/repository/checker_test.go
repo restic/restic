@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/klauspost/compress/zstd"
 	"github.com/restic/restic/internal/backend"
 	"github.com/restic/restic/internal/data"
 	"github.com/restic/restic/internal/errors"
@@ -27,10 +26,7 @@ func testWrapCheckPack(ctx context.Context, t *testing.T, repo *Repository,
 ) error {
 	t.Helper()
 	bufRd := bufio.NewReaderSize(nil, maxStreamBufferSize)
-	dec, err := zstd.NewReader(nil)
-	rtest.OK(t, err)
-
-	return checkPack(ctx, repo, packID, blobs, size, bufRd, dec)
+	return checkPack(ctx, repo, packID, blobs, size, bufRd, newZstdDecoder())
 }
 
 // TestGapInBlobs creates a gap in the blob list by omitting the first entry before passing it to checkPack

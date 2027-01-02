@@ -14,7 +14,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/klauspost/compress/zstd"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/restic/restic/internal/repository/crypto"
@@ -284,10 +283,8 @@ func decryptUnsigned(k *crypto.Key, buf []byte) []byte {
 }
 
 func loadBlobs(ctx context.Context, opts ExaminePackOptions, repo *Repository, packID restic.ID, list pack.Blobs, printer restic.Printer) error {
-	dec, err := zstd.NewReader(nil)
-	if err != nil {
-		panic(err)
-	}
+	dec := repo.getZstdDecoder()
+	defer repo.putZstdDecoder(dec)
 
 	packData, err := repo.LoadRaw(ctx, restic.PackFile, packID)
 	// allow processing broken pack files
@@ -328,11 +325,12 @@ func loadBlobs(ctx context.Context, opts ExaminePackOptions, repo *Repository, p
 			}
 
 			if blob.IsCompressed() {
-				decompressed, err := dec.DecodeAll(plaintext, nil)
+				decompressed, err := zstdDecode(dec, plaintext, nil)
 				if err != nil {
 					printer.S("         failed to decompress blob %v", blob.ID)
 				}
-				if decompressed != nil {
+				// keep what could be decompressed of a damaged blob
+				if len(decompressed) > 0 {
 					plaintext = decompressed
 				}
 			}
