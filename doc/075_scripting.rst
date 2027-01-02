@@ -109,6 +109,10 @@ override the corresponding environment variables. For example, ``-r`` (or
 
     RESTIC_REST_USERNAME                Restic REST Server username
     RESTIC_REST_PASSWORD                Restic REST Server password
+    RESTIC_REST_OIDC_TOKEN_URL          OAuth2 token endpoint for REST Server token authentication
+    RESTIC_REST_OIDC_CLIENT_ID          OAuth2 client ID for REST Server token authentication
+    RESTIC_REST_OIDC_CLIENT_SECRET_FILE File containing the OAuth2 client secret
+    RESTIC_REST_OIDC_SCOPE              Space separated OAuth2 scopes (optional)
 
     ST_AUTH                             Auth URL for keystone v1 authentication
     ST_USER                             Username for keystone v1 authentication

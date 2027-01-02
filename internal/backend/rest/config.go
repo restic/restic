@@ -14,6 +14,9 @@ import (
 type Config struct {
 	URL         *url.URL
 	Connections uint `option:"connections" help:"set a limit for the number of concurrent connections (default: 5)"`
+
+	// OIDC is only set from environment variables, see ApplyEnvironment.
+	OIDC OIDCConfig
 }
 
 func init() {
@@ -90,4 +93,9 @@ func (cfg *Config) ApplyEnvironment(prefix string) {
 
 		cfg.URL.User = url.UserPassword(envName, envPwd)
 	}
+
+	cfg.OIDC.TokenURL = os.Getenv(prefix + "RESTIC_REST_OIDC_TOKEN_URL")
+	cfg.OIDC.ClientID = os.Getenv(prefix + "RESTIC_REST_OIDC_CLIENT_ID")
+	cfg.OIDC.ClientSecretFile = os.Getenv(prefix + "RESTIC_REST_OIDC_CLIENT_SECRET_FILE")
+	cfg.OIDC.Scope = os.Getenv(prefix + "RESTIC_REST_OIDC_SCOPE")
 }
