@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/pkg/errors"
@@ -38,6 +39,64 @@ func readVersion(dir string) (v uint, err error) {
 	}
 
 	return uint(ver), nil
+}
+
+func writeVersion(dir string, version uint) (err error) {
+	f, err := os.CreateTemp(dir, "version-")
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	defer func() {
+		_ = os.Remove(f.Name())
+	}()
+
+	if err = f.Chmod(fileMode); err == nil {
+		_, err = fmt.Fprintf(f, "%d", version)
+	}
+	if err == nil {
+		// Flush the contents before publishing the file. Otherwise, a power loss
+		// can leave an empty version file behind, which New fails to read.
+		err = syncFile(f)
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	versionFile := filepath.Join(dir, "version")
+	if err = os.Link(f.Name(), versionFile); err == nil {
+		return nil
+	}
+
+	// A concurrent process may have won the create race. If it wrote the same
+	// version, the cache is ready and this process must not replace the live file.
+	// A newer version must not be downgraded either, so fail like New does.
+	if current, readErr := readVersion(dir); readErr == nil {
+		if current == version {
+			return nil
+		}
+		if current > version {
+			return errors.New("cache version is newer")
+		}
+	}
+
+	// Replacing an older cache version requires overwriting the existing file.
+	// The common initialization path above never exposes a partial live file.
+	if err = os.Rename(f.Name(), versionFile); err == nil {
+		return nil
+	}
+	return errors.WithStack(err)
+}
+
+// syncFile flushes f to disk. It does nothing if the filesystem doesn't support this.
+func syncFile(f *os.File) error {
+	err := f.Sync()
+	if errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOTTY) {
+		return nil
+	}
+	return err
 }
 
 const cacheVersion = 1
@@ -125,7 +184,7 @@ func New(id string, basedir string) (c *Cache, err error) {
 	}
 
 	if v < cacheVersion {
-		err = os.WriteFile(filepath.Join(cachedir, "version"), fmt.Appendf(nil, "%d", cacheVersion), fileMode)
+		err = writeVersion(cachedir, cacheVersion)
 		if err != nil {
 			return nil, errors.WithStack(err)
 		}
